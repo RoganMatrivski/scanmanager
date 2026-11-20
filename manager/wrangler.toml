@@ -1,0 +1,59 @@
+name = "scanmanager-manager"
+main = "src/index.ts"
+compatibility_date = "2026-09-26"
+upload_source_maps = true
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+redact_query_string = false
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
+persist = true
+
+[observability.issue_detection]
+enabled = true
+
+# Smart Placement
+# https://developers.cloudflare.com/workers/configuration/smart-placement/#smart-placement
+[placement]
+mode = "smart"
+
+# Bindings
+# Bindings allow your Worker to interact with resources on the Cloudflare Developer Platform, including
+# databases, object storage, AI inference, real-time communication and more.
+# https://developers.cloudflare.com/workers/runtime-apis/bindings/
+
+[[durable_objects.bindings]]
+name = "HASHMAP_STORE"
+class_name = "HashMapStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["HashMapStore"]
+
+[vars]
+AWS_S3_FORCE_PATH_STYLE = "false"
+
+
+# Environment Variables
+# [vars]
+# MY_VARIABLE = "production_value"
+
+# Static Assets
+# [assets]
+# directory = "./public/"
+# binding = "ASSETS"
+
+# Service Bindings
+# [[services]]
+# binding = "MY_SERVICE"
+# service = "my-service"

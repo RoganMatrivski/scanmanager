@@ -1,0 +1,14 @@
+[package]
+name = "scanmanager-imgproc"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eyre = "0.6.14"
+image = "0.25.10"
+imageproc = "0.27.0"
+ndarray = "0.17.2"
+ort = "=2.0.0-rc.15"
+oxiarc-tiff = "0.4.2"
+serde = "1.0.229"
+webp = "0.3.1"

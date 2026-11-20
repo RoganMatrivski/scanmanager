@@ -1,0 +1,15 @@
+# Rust
+/target
+**/*.rs.bk
+
+# Local working data (sample images, temp/archive storage)
+**/tmp/
+
+# Secrets
+.env
+**/.env
+!**/.env.example
+
+# Editors
+.vscode/
+!manager/.vscode/settings.json
