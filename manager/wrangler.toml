@@ -33,12 +33,16 @@ mode = "smart"
 # https://developers.cloudflare.com/workers/runtime-apis/bindings/
 
 [[durable_objects.bindings]]
-name = "HASHMAP_STORE"
-class_name = "HashMapStore"
+name = "CONFIG_STORE"
+class_name = "ConfigStore"
 
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["HashMapStore"]
+
+[[migrations]]
+tag = "v2"
+renamed_classes = [{ from = "HashMapStore", to = "ConfigStore" }]
 
 [vars]
 AWS_S3_FORCE_PATH_STYLE = "false"
