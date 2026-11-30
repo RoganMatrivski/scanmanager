@@ -1,24 +1,38 @@
+// General-purpose transform API (Payload + transform_* / inspect*): kept for
+// upcoming steps even though the current pipeline only uses a few helpers.
+#![allow(dead_code)]
+
 use std::path::{Path, PathBuf};
 
 use crate::statics;
-use apalis::prelude::*;
-use apalis_workflow::WorkflowSink;
 use eyre::Context;
 use image::DynamicImage;
-use scanmanager_imgproc as imgproc;
-use scanmanager_imgproc::Images;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+/// A file moving through the pipeline.
+///
+/// `file_key` is the UUID-based key in `APP_STORAGE` (unique, so concurrent jobs
+/// on several workers never collide). `name` is the original file name, which
+/// every derived output keeps (only the extension changes).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileData {
     pub file_key: String,
+    pub name: String,
 }
 
 impl FileData {
-    pub async fn from_image(image: image::DynamicImage) -> eyre::Result<Self> {
-        let bytes = Payload::encode(image)?;
-        Self::upload(bytes, "image.png").await
+    /// Original file name without its extension, e.g. `report` for `report.jpg`.
+    pub fn stem(&self) -> &str {
+        Path::new(&self.name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&self.name)
+    }
+
+    /// Original stem with a new extension, e.g. `report.webp`.
+    pub fn name_with_ext(&self, ext: &str) -> String {
+        format!("{}.{ext}", self.stem())
     }
 }
 
@@ -53,31 +67,28 @@ impl Payload for DynamicImage {
     }
 }
 
-impl Payload for imgproc::Images {
-    fn decode(bytes: Vec<u8>) -> eyre::Result<Self> {
-        postcard::from_bytes(&bytes).map_err(eyre::Error::from)
-    }
-
-    fn encode(self) -> eyre::Result<Vec<u8>> {
-        postcard::to_stdvec(&self).map_err(eyre::Error::from)
-    }
-}
-
 impl FileData {
-    /// Uploads `bytes` under a fresh unique key (UUID + original extension, if any).
+    /// Uploads `bytes` under a fresh unique key (UUID + original extension, if
+    /// any). The file name of `path` is kept as the original `name`.
     pub async fn upload(bytes: Vec<u8>, path: impl AsRef<Path>) -> eyre::Result<Self> {
+        let path = path.as_ref();
         let id = Uuid::new_v4();
-        let file_key = match path.as_ref().extension().and_then(|e| e.to_str()) {
+        let file_key = match path.extension().and_then(|e| e.to_str()) {
             Some(ext) => format!("{id}.{ext}"),
             None => id.to_string(),
         };
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_owned)
+            .unwrap_or_else(|| file_key.clone());
 
         statics::APP_STORAGE
             .create(&file_key, bytes, None)
             .await
             .wrap_err("Failed to upload file to storage")?;
 
-        Ok(Self { file_key })
+        Ok(Self { file_key, name })
     }
 
     pub async fn read(&self) -> eyre::Result<Vec<u8>> {
@@ -85,6 +96,14 @@ impl FileData {
             .read(&self.file_key)
             .await
             .wrap_err("Failed to read file from storage")
+    }
+
+    /// Removes the stored file from `APP_STORAGE`.
+    pub async fn delete(&self) -> eyre::Result<()> {
+        statics::APP_STORAGE
+            .delete(&self.file_key)
+            .await
+            .wrap_err("Failed to delete file from storage")
     }
 
     /// Creates or overwrites stored file.
@@ -170,7 +189,7 @@ impl FileData {
         })
         .await?;
 
-        Self::upload_all(out, Path::new(&self.file_key)).await
+        Self::upload_all(out, Path::new(&self.name)).await
     }
 
     /// N -> 1, result written into `self`.
@@ -254,15 +273,5 @@ impl FileData {
             func(&decoded)
         })
         .await?
-    }
-}
-
-impl FileData {
-    pub async fn enqueue<B>(self, backend: &mut B) -> Result<(), TaskSinkError<B::Error>>
-    where
-        B: WorkflowSink<Self>,
-        B::Codec: Codec<Self, Compact = B::Compact>,
-    {
-        backend.push_start(self).await
     }
 }

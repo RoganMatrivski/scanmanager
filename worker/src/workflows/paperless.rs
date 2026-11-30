@@ -1,116 +1,122 @@
 use apalis::prelude::BoxDynError;
-use scanmanager_imgproc as imgproc;
-use std::time::Duration;
-use tracing::info;
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+use serde_json::Value;
+use std::time::{Duration, Instant};
+use tracing::{info, warn};
 
+use crate::statics::APP_STORAGE;
 use crate::workflows::FileData;
 
+const POLL_INTERVAL: Duration = Duration::from_secs(2);
+const POLL_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Key of the marker that records the Paperless task for this file, so a
+/// retried step polls the existing task instead of uploading a duplicate
+/// (Paperless accepts duplicates by default).
+pub fn marker_key(file: &FileData) -> String {
+    format!("{}.paperless", file.file_key)
+}
+
+/// Uploads the working file to Paperless (filename = original name) and waits
+/// for consumption. Skipped with a warning when `PAPERLESS_URL` is unset.
 pub async fn paperless(file: FileData) -> Result<FileData, BoxDynError> {
-    let images = file
-        .inspect(|img: &imgproc::Images| Ok(img.clone()))
-        .await?;
-    let file_key = file.file_key.clone();
-
-    let filename = format!("{}.{}", file_key, images.ocr_ext);
-
-    let paperless_url = std::env::var("PAPERLESS_URL")
+    let base_url = std::env::var("PAPERLESS_URL")
         .map(|s| s.trim_end_matches('/').to_string())
         .unwrap_or_default();
-    let paperless_api_key = std::env::var("PAPERLESS_API_KEY").ok();
-
-    if paperless_url.is_empty() {
-        return Err("PAPERLESS_URL is not set".into());
+    if base_url.is_empty() {
+        warn!(name = %file.name, "PAPERLESS_URL is not set, skipping Paperless upload");
+        return Ok(file);
     }
 
+    let mut headers = HeaderMap::new();
+    if let Ok(api_key) = std::env::var("PAPERLESS_API_KEY") {
+        headers.insert(AUTHORIZATION, HeaderValue::from_str(&format!("Token {api_key}"))?);
+    }
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|e| BoxDynError::from(e))?;
+        .default_headers(headers)
+        .build()?;
 
-    let part = reqwest::multipart::Part::bytes(images.ocr.clone()).file_name(filename.clone());
+    let marker = marker_key(&file);
+    let task_id = if APP_STORAGE.exists(&marker).await? {
+        let id = String::from_utf8(APP_STORAGE.read(&marker).await?)?;
+        info!(name = %file.name, task_id = %id, "Already uploaded, resuming poll");
+        id
+    } else {
+        let id = upload(&client, &base_url, &file).await?;
+        APP_STORAGE.create(&marker, id.clone(), None).await?;
+        info!(name = %file.name, task_id = %id, "Uploaded to Paperless, waiting for processing");
+        id
+    };
 
+    wait_for_task(&client, &base_url, &task_id).await?;
+    info!(name = %file.name, %task_id, "Paperless document processed");
+    Ok(file)
+}
+
+async fn upload(client: &reqwest::Client, base_url: &str, file: &FileData) -> eyre::Result<String> {
+    let part = reqwest::multipart::Part::bytes(file.read().await?).file_name(file.name.clone());
     let form = reqwest::multipart::Form::new().part("document", part);
 
-    let mut headers = reqwest::header::HeaderMap::new();
-    if let Some(api_key) = paperless_api_key {
-        let auth_val = format!("Token {}", api_key);
-        if let Ok(val) = reqwest::header::HeaderValue::from_str(&auth_val) {
-            headers.insert(reqwest::header::AUTHORIZATION, val);
-        }
-    }
-
-    info!(file_key = %file_key, filename = %filename, "Starting paperless upload job");
-
     let response = client
-        .post(format!("{}/api/documents/post_document/", paperless_url))
-        .headers(headers.clone())
+        .post(format!("{base_url}/api/documents/post_document/"))
         .multipart(form)
         .send()
-        .await
-        .map_err(|e| BoxDynError::from(e))?;
+        .await?;
 
-    if !response.status().is_success() {
-        let status = response.status();
+    let status = response.status();
+    if !status.is_success() {
         let text = response.text().await.unwrap_or_default();
-        return Err(BoxDynError::from(format!(
-            "Paperless upload failed: {} - {}",
-            status, text
-        )));
+        eyre::bail!("Paperless upload failed: {status} - {text}");
     }
+    Ok(response.json::<String>().await?)
+}
 
-    let task_id = response
-        .json::<String>()
-        .await
-        .map_err(|e| BoxDynError::from(e))?;
-    info!(file_key = %file_key, task_id = %task_id, "Paperless document posted successfully, waiting for processing");
-
-    let start_time = std::time::Instant::now();
-    let timeout = Duration::from_secs(300);
-
+/// Polls `/api/tasks/?task_id=` until the task completes. Handles both the
+/// paginated (API v10+, `{"results": [...]}`) and plain-list (older) shapes, and
+/// both upper- and lower-case status values.
+async fn wait_for_task(client: &reqwest::Client, base_url: &str, task_id: &str) -> eyre::Result<()> {
+    let start = Instant::now();
     loop {
-        if start_time.elapsed() > timeout {
-            return Err(BoxDynError::from("Paperless document processing timed out"));
+        if start.elapsed() > POLL_TIMEOUT {
+            eyre::bail!("Paperless task {task_id} timed out");
         }
+        tokio::time::sleep(POLL_INTERVAL).await;
 
-        tokio::time::sleep(Duration::from_secs(2)).await;
-
-        let task_resp = match client
-            .get(format!("{}/api/tasks/{}/", paperless_url, task_id))
-            .headers(headers.clone())
+        let resp = match client
+            .get(format!("{base_url}/api/tasks/"))
+            .query(&[("task_id", task_id)])
             .send()
             .await
         {
-            Ok(r) => r,
-            Err(_) => continue,
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => {
+                warn!(%task_id, status = %r.status(), "Task poll failed");
+                continue;
+            }
+            Err(e) => {
+                warn!(%task_id, error = %e, "Task poll failed");
+                continue;
+            }
         };
 
-        if !task_resp.status().is_success() {
-            continue;
-        }
+        let body: Value = resp.json().await?;
+        let task = body
+            .get("results")
+            .unwrap_or(&body)
+            .as_array()
+            .and_then(|tasks| tasks.first());
+        let Some(task) = task else { continue };
 
-        #[derive(serde::Deserialize)]
-        struct TaskStatus {
-            status: String,
-            result: Option<String>,
-        }
-
-        if let Ok(ts) = task_resp.json::<TaskStatus>().await {
-            info!(file_key = %file_key, task_id = %task_id, status = %ts.status, "Polling paperless task status");
-            match ts.status.as_str() {
-                "SUCCESS" => {
-                    info!(file_key = %file_key, task_id = %task_id, "Paperless document processed successfully");
-                    break;
-                }
-                "FAILURE" => {
-                    return Err(BoxDynError::from(format!(
-                        "Paperless document processing failed: {:?}",
-                        ts.result
-                    )));
-                }
-                _ => {}
+        let status = task["status"].as_str().unwrap_or_default().to_ascii_lowercase();
+        tracing::debug!(%task_id, %status, "Polled Paperless task");
+        match status.as_str() {
+            "success" => return Ok(()),
+            "failure" | "revoked" => {
+                let result = task.get("result_data").or_else(|| task.get("result"));
+                eyre::bail!("Paperless task {task_id} {status}: {result:?}");
             }
+            _ => {}
         }
     }
-
-    Ok(file)
 }

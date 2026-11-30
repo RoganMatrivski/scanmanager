@@ -46,9 +46,13 @@ pub fn encode_webp(img: &image::DynamicImage) -> eyre::Result<Vec<u8>> {
     Ok(encoder.encode(80f32).to_vec())
 }
 
+/// Decode an encoded image and run [`process_dynamic`] on it.
 pub fn process_image(img_buf: &[u8]) -> Result<Images> {
-    let img = image::load_from_memory(img_buf)?;
+    process_dynamic(image::load_from_memory(img_buf)?)
+}
 
+/// Classify an already-decoded image and encode its archive + OCR copies.
+pub fn process_dynamic(img: image::DynamicImage) -> Result<Images> {
     let (archive, archive_ext, ocr, ocr_ext) = match classify(img) {
         classifier::Classified::Raster(i) => (encode_avif(&i)?, "avif", encode_webp(&i)?, "webp"),
         classifier::Classified::Bilevel(b) => {

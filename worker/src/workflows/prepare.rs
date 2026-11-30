@@ -1,0 +1,51 @@
+use apalis::prelude::BoxDynError;
+use scanmanager_imgproc as imgproc;
+use uuid::Uuid;
+
+use crate::statics::ARCHIVE_STORAGE;
+use crate::workflows::FileData;
+
+/// Orient + classify + encode in one step, so the image never round-trips
+/// through storage between the two.
+///
+/// Archive copy goes to `ARCHIVE_STORAGE` as `<original stem>.<ext>`, and the
+/// OCR copy becomes the new working file (`name` = `<original stem>.webp`).
+pub async fn prepare(file: FileData) -> Result<FileData, BoxDynError> {
+    let bytes = file.read().await?;
+
+    let images = tokio::task::spawn_blocking(move || -> eyre::Result<imgproc::Images> {
+        let img = image::load_from_memory(&bytes)?;
+        let orient = imgproc::detect_orientation(&img)?;
+        tracing::debug!(?orient, "Detected orientation");
+        imgproc::process_dynamic(orient.correct(img))
+    })
+    .await??;
+
+    let archive_key = archive(&file, &images.archive, &images.archive_ext).await?;
+    tracing::info!(name = %file.name, %archive_key, "Archived");
+
+    let ocr_name = file.name_with_ext(&images.ocr_ext);
+    let ocr = FileData::upload(images.ocr, &ocr_name).await?;
+    file.delete().await?;
+
+    Ok(ocr)
+}
+
+/// Writes the archive copy under the original name, never overwriting a
+/// different file: an identical existing copy (e.g. this step being retried)
+/// is reused, and a different one gets a short random suffix.
+async fn archive(file: &FileData, bytes: &[u8], ext: &str) -> eyre::Result<String> {
+    let key = file.name_with_ext(ext);
+
+    let key = if !ARCHIVE_STORAGE.exists(&key).await? {
+        key
+    } else if ARCHIVE_STORAGE.read(&key).await? == bytes {
+        return Ok(key);
+    } else {
+        let suffix = &Uuid::new_v4().simple().to_string()[..8];
+        format!("{}-{suffix}.{ext}", file.stem())
+    };
+
+    ARCHIVE_STORAGE.create(&key, bytes.to_vec(), None).await?;
+    Ok(key)
+}

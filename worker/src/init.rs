@@ -1,12 +1,31 @@
 use clap::Parser;
+
 use color_eyre::Report;
 
 #[derive(Parser)]
 #[command(author, version, about, long_about = None)]
 pub struct Args {
     /// Verbosity log
-    #[arg(short, long, action = clap::ArgAction::Count)]
+    #[arg(short, long, global = true, action = clap::ArgAction::Count)]
     pub verbose: u8,
+
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(clap::Subcommand)]
+pub enum Command {
+    /// Run a worker that processes jobs from the shared queue
+    Work {
+        /// Worker name (defaults to `scanmanager-worker-<host>-<random>`)
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Upload local files and queue a workflow for each (dev stand-in for the client)
+    Enqueue {
+        #[arg(required = true)]
+        paths: Vec<std::path::PathBuf>,
+    },
 }
 
 const VERBOSE_LEVELS: &[&str] = &["info", "debug", "trace"];

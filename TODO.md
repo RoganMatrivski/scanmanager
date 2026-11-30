@@ -1,6 +1,6 @@
 # ScanManager TODO
 
-_Last updated: 2026-11-30_
+_Last updated: 2026-11-30 (Phases 0–4 done)_
 
 ## How it fits together
 
@@ -25,51 +25,61 @@ Files are kept in shared storage (S3/R2 in production, a local folder while deve
 Each job goes through these steps:
 
 1. **fetch**: download the file from the client
-2. **orient + process**: straighten the image and run OCR
+2. **prepare**: straighten the image, then make the archive copy and the OCR copy
 3. **paperless**: upload it to Paperless
 4. **release**: tell the client it can delete its copy
 5. **finish**: clean up temporary files
 
+Today the pipeline is `prepare → paperless → finish`. `fetch` and `release` come with Phase 7.
+
 ---
 
-## Phase 0: Finish moving the code over from `D:\apalis-test`
+## Phase 0: Finish moving the code over from `D:\apalis-test` ✅
 
-- [ ] Fix `worker/Cargo.toml`. Some dependencies sit in the wrong section, the crate lists itself as a dependency, and `scanmanager-imgproc` appears twice.
-- [ ] Move the `[profile.dev.package.backtrace]` setting to the root `Cargo.toml`. Cargo ignores it where it is now.
-- [ ] Check that image rotation is the right way round. The clockwise and counter-clockwise cases in `imgproc/src/orient.rs` look swapped. Try it on the sample images in `worker/tmp/images/`.
-- [ ] Delete leftovers: `dummy/`, `worker/src/apalistests.rs`, stray PNGs in `worker/tmp/temps/`, and unused imports.
-- [ ] Make `D:\scanmanager` a single git repo: remove the nested `.git` folders, add a `.gitignore` (`target/`, `tmp/`, `.env`, `.wrangler/`, `node_modules/`), and commit.
-- [ ] Archive `D:\apalis-test`.
+- [x] Fix `worker/Cargo.toml`: dependencies are in the right section, the self-dependency and the duplicate line are gone.
+- [x] Move the `[profile.dev.package.backtrace]` setting to the root `Cargo.toml`.
+- [x] Check that image rotation is the right way round. The code in `imgproc/src/orient.rs` was correct: 12 of 12 rotated samples came out upright.
+- [x] Delete leftovers: `dummy/`, `worker/src/apalistests.rs`, the empty `ingest.rs`, stray PNGs, and unused imports.
+- [x] Make `D:\scanmanager` a single git repo with a `.gitignore`, and commit.
+- [x] `imgproc` now turns on serde's `derive` feature itself. Before, it only compiled because another crate happened to turn it on.
+- [ ] Archive `D:\apalis-test` (do by hand).
 
-## Phase 1: Put shared data types in `core`
+## Phase 1: Put shared data types in `core` ✅
 
-- [ ] Keep one copy of `FileData` and `Payload` in `core` and delete the duplicate in `worker/src/workflows/filedata.rs`. The image-specific helpers can stay in the worker.
-- [ ] Add an `IngestJob` type to `core`: the job ticket (which client has the file, its hash, name, size, file type).
-- [ ] **Give the queue a fixed name.** Right now apalis names the queue after the Rust type's full path. If the client and worker ever refer to the type by different paths, they end up on different queues, and nothing reports an error. Jobs just never get picked up.
+- [x] The duplicate `FileData` in `core` is deleted. The worker's copy is now the only one.
+- [x] **The queue has a fixed name** (`core::QUEUE`, used through `core::redis_config()`), so the Rust type's path no longer matters.
+- [ ] Add an `IngestJob` type to `core`: the job ticket (which client has the file, its hash, name, size, file type). Moved to Phase 7.
 
-## Phase 2: Real storage (S3/R2)
+## Phase 2: Real storage (S3/R2) ✅
 
-- [ ] Turn on S3 support in `worker/Cargo.toml`. Only local-folder storage is enabled now.
-- [ ] In `storage.rs`, let storage be configured with settings like `APP_STORAGE_URI=...` instead of in code.
-- [ ] In `statics.rs`, read storage locations from those settings instead of hard-coded folders, and retry automatically on failure.
-- [ ] Add a `.env.example` showing the local-dev defaults.
-- [ ] Have the bucket auto-delete temp files after about 7 days, in case cleanup ever fails.
+- [x] S3, GCS, Azure and B2 support turned on in `worker/Cargo.toml` (plus local folder and in-memory).
+- [x] `Storage::from_env_prefixed(prefix)` in `storage.rs` reads `<PREFIX>_URI` and `<PREFIX>_OPT_*` settings.
+- [x] `statics.rs` builds `APP_STORAGE` and `ARCHIVE_STORAGE` from those settings and retries automatically on failure.
+- [x] `worker/.env.example` shows the local-dev defaults.
+- [ ] Test against a real S3/R2 bucket.
+- [ ] Have the bucket auto-delete temp files after about 7 days, in case cleanup ever fails (bucket setting, do by hand).
 
-## Phase 3: Make the pipeline actually correct
+## Phase 3: Make the pipeline actually correct ✅
 
-- [ ] `process` should upload the archive copy to archive storage. There's a TODO for this at `worker/src/workflows/process.rs:10`.
-- [ ] Save the OCR output as `.webp`. It currently overwrites the original `.png` file name.
-- [ ] Fix the format mismatch: `process` writes a plain WebP file, but `paperless` expects a different (postcard) format. Plan: `paperless` reads the plain bytes.
-- [ ] Maybe combine `orient` and `process` into one step so the image isn't uploaded and downloaded again in between.
-- [ ] Hook the `paperless` step into the pipeline. It isn't connected yet.
-- [ ] Before uploading, `paperless` should check whether the document is already there, so a retry doesn't create duplicates.
-- [ ] `finish` should delete the temporary files.
+The pipeline is now `prepare → paperless → finish`.
 
-## Phase 4: Running several workers safely
+- [x] `orient` and `process` are combined into one `prepare` step, so the image isn't uploaded and downloaded again in between.
+- [x] The archive copy is saved to archive storage as `<original name>.<ext>`. If an identical file is already there it's reused; if a different file has that name, the new one gets `<name>-<8 hex chars>.<ext>`.
+- [x] The OCR copy is saved as `<original name>.webp` and that name is used for the Paperless upload. Temporary keys stay random (UUID).
+- [x] The format mismatch is gone: `paperless` reads the plain WebP bytes.
+- [x] The `paperless` step is hooked into the pipeline. If `PAPERLESS_URL` isn't set it skips with a warning. It waits for Paperless to finish by polling `/api/tasks/?task_id=`.
+- [x] A retry can't create duplicates: after uploading, the step saves a small `<key>.paperless` marker with the task ID and checks it first next time. (A checksum lookup doesn't work: Paperless 3+ accepts duplicates by default, and its checksum format changes between versions.)
+- [x] `finish` deletes the temporary file and the marker.
+- [ ] Test `paperless` against a real Paperless instance.
 
-- [ ] If a worker crashes mid-job, make sure the job is put back on the queue. Check that apalis does this and set it up.
-- [ ] Every step must be safe to run twice. With several workers a job can run more than once, so a repeat must do no harm.
-- [ ] Give each worker its own identity (iroh key) and register it with the manager.
+## Phase 4: Running several workers safely ✅
+
+- [x] Each worker takes one job at a time. The default of 10 let one worker grab the whole backlog while the others sat idle (tested: 8/0 split before, 9/5 after).
+- [x] If a worker crashes mid-job, the job goes back on the queue after about 30 seconds (heartbeat every 10s, 3 missed). Tested: killed one worker, the other finished all 7 jobs.
+- [x] Every step is safe to run twice (fixed archive/OCR names, Paperless marker, deletes that don't fail if the file is already gone).
+- [x] Each worker gets a unique name (`scanmanager-worker-<host>-<random>`, or `--name`).
+- [x] `worker work` and `worker enqueue <paths>` commands replace the hard-coded test in `worker/src/main.rs`.
+- [ ] Give each worker its own identity (iroh key) and register it with the manager. Moved to Phases 5 and 7.
 
 ## Phase 5: Turn the manager into a proper settings server
 
@@ -95,7 +105,6 @@ Each job goes through these steps:
 - [ ] Worker `fetch` step: connect to the client and download the file by its hash. If the client is offline, retry with increasing waits, and give up after a limit.
 - [ ] Worker `release` step: send "you can delete it". It must run **only after the file is safely stored**, and must be retryable and harmless if repeated.
 - [ ] Don't process the same file twice. Either use the hash as the job ID, or have `fetch` skip hashes it has already seen.
-- [ ] Replace the hard-coded test in `worker/src/main.rs` with a real start command.
 
 ---
 
