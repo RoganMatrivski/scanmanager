@@ -1,21 +1,138 @@
-```txt
+# scanmanager-manager
+
+Settings server for ScanManager, running as a Cloudflare Worker. Workers and
+clients are given only this URL. They fetch everything else (Redis URL,
+storage, Paperless keys) from `GET /config`.
+
+Interactive API docs: `/docs`. Spec: `/openapi.json` (a copy is kept in
+`openapi.json`, which `core` builds its Rust client from).
+
+## Concepts
+
+**Machines** (`/nodes`) are registered by an admin with a role, `worker` or
+`client`. A machine's ID is its iroh public key in hex (64 chars) when it
+signs its requests, or any short name (`[a-z0-9-]`) when it uses a token.
+
+**Settings** (`/config`) live in a scope:
+
+| Scope        | Applies to                  |
+|--------------|-----------------------------|
+| `global`     | every machine               |
+| `worker`     | every worker                |
+| `client`     | every client                |
+| a machine ID | that one machine            |
+
+`GET /config` merges them for the caller, lowest precedence first:
+`global` → role → machine.
+
+A setting holds either a literal `value` or a `secret`: the name of a
+Cloudflare secret, read only when a machine fetches its settings. Use secrets
+for passwords so they are never stored in the Durable Object and never show up
+in admin listings. If the secret isn't set, the key is left out of `config`
+and listed in `missing` (and it hides any broader-scope value for that key).
+
+## Authentication
+
+| Who            | How |
+|----------------|-----|
+| Admin          | `Authorization: Bearer <ADMIN_TOKEN>` |
+| Machine (main) | Signed with its iroh (ed25519) key, see below |
+| Machine (fallback) | `Authorization: Bearer <machine id>.<secret>` from `POST /nodes/{id}/token` |
+
+### Signed requests
+
+Headers:
+
+- `X-Node-Id`: hex public key (= the machine ID)
+- `X-Timestamp`: unix seconds; must be within 300 s of the manager's clock
+- `X-Signature`: hex ed25519 signature over these UTF-8 bytes:
+
+```text
+scanmanager-v1
+<METHOD>
+<path and query, e.g. /config>
+<X-Timestamp>
+<hex SHA-256 of the body; of empty input when there is no body>
+```
+
+Lines are joined with `\n` and there is no trailing newline.
+`scripts/smoke.mjs` has a working Node implementation.
+
+A captured signed request can be replayed for up to 5 minutes. Machines only
+read (`GET /config`), and the response goes back over TLS, so a replay gains
+nothing the attacker didn't already see.
+
+## Setup
+
+```sh
 npm install
+cp .dev.vars.example .dev.vars          # local secrets for `npm run dev`
 npm run dev
 ```
 
-```txt
+Production:
+
+```sh
+npx wrangler secret put ADMIN_TOKEN     # long random string
+npx wrangler secret put WORKER_REDIS_URL
+npx wrangler secret put CLIENT_REDIS_URL
 npm run deploy
 ```
 
-[For generating/synchronizing types based on your Worker configuration run](https://developers.cloudflare.com/workers/wrangler/commands/#types):
+Then register machines and settings, for example:
 
-```txt
-npm run cf-typegen
+```sh
+M=https://scanmanager-manager.<account>.workers.dev
+A="Authorization: Bearer $ADMIN_TOKEN"
+
+# a worker that signs with its iroh key
+curl -X PUT -H "$A" -H 'content-type: application/json' \
+  "$M/nodes/<hex iroh key>" -d '{"role":"worker","name":"scan-box-1"}'
+
+# a client that uses a token instead
+curl -X PUT -H "$A" -H 'content-type: application/json' \
+  "$M/nodes/office-scanner" -d '{"role":"client"}'
+curl -X POST -H "$A" "$M/nodes/office-scanner/token"   # shown once
+
+# settings
+curl -X PUT -H "$A" -H 'content-type: application/json' \
+  "$M/config/worker/REDIS_URL" -d '{"secret":"WORKER_REDIS_URL"}'
+curl -X PUT -H "$A" -H 'content-type: application/json' \
+  "$M/config/client/REDIS_URL" -d '{"secret":"CLIENT_REDIS_URL"}'
+curl -X PUT -H "$A" -H 'content-type: application/json' \
+  "$M/config/worker/APP_STORAGE_URI" -d '{"value":"s3://scans/tmp?region=auto"}'
 ```
 
-Pass the `CloudflareBindings` as generics when instantiating `Hono`:
+Clients should get a Redis login that can only add jobs; see
+[`docs/redis.md`](../docs/redis.md).
 
-```ts
-// src/index.ts
-const app = new Hono<{ Bindings: CloudflareBindings }>()
+## Development
+
+```sh
+npx tsc --noEmit -p .        # type check
+npm run cf-typegen           # after changing wrangler.toml or .dev.vars
+npx wrangler dev --var SMOKE_SECRET:smoke-value
+node scripts/smoke.mjs       # end-to-end check against the dev server
 ```
+
+After changing routes, regenerate the spec while `npm run dev` is running and
+rebuild `core`:
+
+```sh
+curl -s http://127.0.0.1:8787/openapi.json > openapi.json
+cargo check -p scanmanager-core
+```
+
+The spec must stay OpenAPI 3.0 (`openapiVersion: "3"` in `src/index.ts`);
+progenitor can't read 3.1.
+
+## Layout
+
+| File               | Purpose |
+|--------------------|---------|
+| `src/index.ts`     | Hono app, routes, OpenAPI setup |
+| `src/auth.ts`      | Admin token, signed requests, machine tokens |
+| `src/store.ts`     | `ConfigStore` Durable Object (SQLite): machines and settings |
+| `src/schemas.ts`   | Zod schemas shared by the routes |
+| `src/routes/`      | Endpoint classes (chanfana) |
+| `scripts/smoke.mjs`| End-to-end check |

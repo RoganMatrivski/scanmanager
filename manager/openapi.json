@@ -1,79 +1,710 @@
 {
-  "openapi": "3.0.0",
+  "openapi": "3.0.3",
   "info": {
-    "title": "ScanManager HashMap API",
-    "version": "1.0.0",
-    "description": "API documentation with Chanfana and Hono"
+    "title": "ScanManager Manager API",
+    "version": "2.0.0",
+    "description": "Settings server for ScanManager. Machines (workers and clients) are given only this URL and fetch the rest of their settings from `GET /config`."
   },
-  "components": { "schemas": {}, "parameters": {} },
-  "paths": {
-    "/handler/{key}": {
-      "get": {
-        "summary": "Get item value",
-        "operationId": "get_GetItemEndpoint",
-        "parameters": [
-          {
-            "schema": { "type": "string", "description": "The item key" },
-            "required": true,
-            "description": "The item key",
-            "name": "key",
-            "in": "path"
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Returns the item value",
-            "content": {
-              "application/json": { "schema": { "type": "string" } }
+  "components": {
+    "securitySchemes": {
+      "adminToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "`ADMIN_TOKEN` secret of the manager"
+      },
+      "nodeToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Per-machine token `<node id>.<secret>` from `POST /nodes/{id}/token`"
+      },
+      "nodeSignature": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Signature",
+        "description": "Ed25519 signature by the machine's iroh key, sent with `X-Node-Id` (hex public key) and `X-Timestamp` (unix seconds). Signed bytes: `scanmanager-v1\\n<METHOD>\\n<path+query>\\n<timestamp>\\n<hex sha256(body)>`."
+      }
+    },
+    "schemas": {
+      "ResolvedConfig": {
+        "type": "object",
+        "properties": {
+          "node": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "worker",
+                  "client"
+                ]
+              },
+              "name": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "id",
+              "role",
+              "name"
+            ]
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
             }
           },
-          "404": {
-            "description": "Item not found",
-            "content": {
-              "application/json": { "schema": { "type": "string" } }
-            }
+          "missing": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Settings that point at a Cloudflare secret which is not set. They are left out of `config`."
+          }
+        },
+        "required": [
+          "node",
+          "config",
+          "missing"
+        ]
+      },
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "ConfigEntry": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string",
+            "nullable": true,
+            "description": "Literal value, or null when the setting points at a secret"
+          },
+          "secret": {
+            "type": "string",
+            "nullable": true,
+            "description": "Cloudflare secret the value is read from when a machine fetches its settings"
+          },
+          "updatedAt": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "scope",
+          "key",
+          "value",
+          "secret",
+          "updatedAt"
+        ]
+      },
+      "PutConfig": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string",
+            "description": "Literal value"
+          },
+          "secret": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]{0,127}$",
+            "description": "Name of a Cloudflare secret (`wrangler secret put <NAME>`, or `.dev.vars` locally)"
           }
         }
       },
-      "delete": {
-        "summary": "Delete item",
-        "operationId": "delete_DeleteItemEndpoint",
-        "parameters": [
+      "Ok": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "Node": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "worker",
+              "client"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "hasToken": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "integer"
+          },
+          "lastSeen": {
+            "type": "integer",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "role",
+          "name",
+          "hasToken",
+          "createdAt",
+          "lastSeen"
+        ]
+      }
+    },
+    "parameters": {}
+  },
+  "paths": {
+    "/config": {
+      "get": {
+        "operationId": "get_config",
+        "tags": [
+          "node"
+        ],
+        "summary": "Settings for the calling machine",
+        "description": "Merges `global`, the machine's role (`worker`/`client`) and the machine's own scope. More specific scopes win.",
+        "security": [
           {
-            "schema": { "type": "string", "description": "The item key" },
-            "required": true,
-            "description": "The item key",
-            "name": "key",
-            "in": "path"
+            "nodeSignature": []
+          },
+          {
+            "nodeToken": []
           }
         ],
         "responses": {
           "200": {
-            "description": "Item deleted successfully",
+            "description": "Merged settings",
             "content": {
-              "application/json": { "schema": { "type": "string" } }
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedConfig"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
             }
           }
         }
       }
     },
-    "/handler": {
-      "post": {
-        "summary": "Create item with generated UUID v4 key",
-        "operationId": "post_CreateItemEndpoint",
+    "/config/{scope}": {
+      "get": {
+        "operationId": "list_scope_config",
+        "tags": [
+          "admin"
+        ],
+        "summary": "List the settings stored in one scope",
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "description": "`global` (every machine), `worker`, `client`, or a machine ID. More specific scopes win."
+            },
+            "required": true,
+            "description": "`global` (every machine), `worker`, `client`, or a machine ID. More specific scopes win.",
+            "name": "scope",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConfigEntry"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/config/{scope}/{key}": {
+      "put": {
+        "operationId": "put_config",
+        "tags": [
+          "admin"
+        ],
+        "summary": "Set a setting",
+        "description": "Give either `value` (stored in the manager) or `secret` (the name of a Cloudflare secret, read when a machine fetches its settings).",
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "description": "`global` (every machine), `worker`, `client`, or a machine ID. More specific scopes win."
+            },
+            "required": true,
+            "description": "`global` (every machine), `worker`, `client`, or a machine ID. More specific scopes win.",
+            "name": "scope",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "description": "Setting name, e.g. `REDIS_URL`"
+            },
+            "required": true,
+            "description": "Setting name, e.g. `REDIS_URL`",
+            "name": "key",
+            "in": "path"
+          }
+        ],
         "requestBody": {
-          "content": { "text/plain": { "schema": { "type": "string" } } }
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutConfig"
+              }
+            }
+          }
         },
         "responses": {
           "200": {
-            "description": "Returns the generated key",
+            "description": "The stored setting",
             "content": {
-              "application/json": { "schema": { "type": "string" } }
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigEntry"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_config",
+        "tags": [
+          "admin"
+        ],
+        "summary": "Remove a setting",
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "description": "`global` (every machine), `worker`, `client`, or a machine ID. More specific scopes win."
+            },
+            "required": true,
+            "description": "`global` (every machine), `worker`, `client`, or a machine ID. More specific scopes win.",
+            "name": "scope",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+              "description": "Setting name, e.g. `REDIS_URL`"
+            },
+            "required": true,
+            "description": "Setting name, e.g. `REDIS_URL`",
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such setting",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/nodes": {
+      "get": {
+        "operationId": "list_nodes",
+        "tags": [
+          "admin"
+        ],
+        "summary": "List registered machines",
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Registered machines",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Node"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/nodes/{id}": {
+      "put": {
+        "operationId": "put_node",
+        "tags": [
+          "admin"
+        ],
+        "summary": "Register a machine or change its role/name",
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "description": "Machine ID. For machines that sign requests, the hex-encoded iroh (ed25519) public key."
+            },
+            "required": true,
+            "description": "Machine ID. For machines that sign requests, the hex-encoded iroh (ed25519) public key.",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "type": "string",
+                    "enum": [
+                      "worker",
+                      "client"
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "nullable": true,
+                    "maxLength": 128
+                  }
+                },
+                "required": [
+                  "role"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The machine",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Node"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_node",
+        "tags": [
+          "admin"
+        ],
+        "summary": "Remove a machine and every setting scoped to it",
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "description": "Machine ID. For machines that sign requests, the hex-encoded iroh (ed25519) public key."
+            },
+            "required": true,
+            "description": "Machine ID. For machines that sign requests, the hex-encoded iroh (ed25519) public key.",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such machine",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/nodes/{id}/token": {
+      "post": {
+        "operationId": "issue_node_token",
+        "tags": [
+          "admin"
+        ],
+        "summary": "Issue a new token for a machine (replaces the old one)",
+        "description": "Fallback for machines that cannot sign requests with an iroh key. The token is shown only once; the manager keeps just its hash.",
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "description": "Machine ID. For machines that sign requests, the hex-encoded iroh (ed25519) public key."
+            },
+            "required": true,
+            "description": "Machine ID. For machines that sign requests, the hex-encoded iroh (ed25519) public key.",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The new token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "token"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such machine",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "revoke_node_token",
+        "tags": [
+          "admin"
+        ],
+        "summary": "Revoke a machine's token",
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "description": "Machine ID. For machines that sign requests, the hex-encoded iroh (ed25519) public key."
+            },
+            "required": true,
+            "description": "Machine ID. For machines that sign requests, the hex-encoded iroh (ed25519) public key.",
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not an admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such machine",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
             }
           }
         }
       }
     }
-  },
-  "webhooks": {}
+  }
 }

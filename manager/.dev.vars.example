@@ -1,0 +1,9 @@
+# Local secrets for `npm run dev`. Copy to .dev.vars (never commit that file).
+# In production set these with `npx wrangler secret put <NAME>`.
+
+# Bearer token for the admin endpoints (/nodes, PUT/DELETE /config/...).
+ADMIN_TOKEN=change-me
+
+# Secrets that settings can point at with {"secret": "<NAME>"}:
+# WORKER_REDIS_URL=redis://scanmanager-worker:password@127.0.0.1:6379/0
+# CLIENT_REDIS_URL=rediss://scanmanager-client:password@redis.example.com:6380/0
