@@ -3949,6 +3949,7 @@ name = "scanmanager-core"
 version = "0.1.0"
 dependencies = [
  "apalis-redis",
+ "dirs",
  "ed25519-dalek",
  "eyre",
  "futures",
@@ -3989,7 +3990,6 @@ dependencies = [
  "apalis-workflow",
  "clap",
  "color-eyre",
- "dirs",
  "dotenvy",
  "eyre",
  "image",

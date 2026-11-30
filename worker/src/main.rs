@@ -1,12 +1,12 @@
 use color_eyre::Report;
 
 mod init;
-mod settings;
 mod statics;
 mod storage;
 mod workflows;
 
 use init::Command;
+use scanmanager_core::machine::{self, Role};
 
 // Avoid musl's default allocator due to lackluster performance
 // https://nickb.dev/blog/default-musl-allocator-considered-harmful-to-performance
@@ -17,14 +17,18 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[tokio::main]
 async fn main() -> Result<(), Report> {
     let args = init::initialize()?;
-    let state_dir = args.state_dir.clone().unwrap_or_else(settings::default_state_dir);
+    let state_dir = args
+        .state_dir
+        .clone()
+        .unwrap_or_else(|| machine::default_state_dir(Role::Worker));
 
     if let Command::Id = args.command {
-        println!("{}", settings::load_key(&state_dir)?.id());
+        println!("{}", machine::load_key(&state_dir)?.id());
         return Ok(());
     }
 
-    let config = settings::load(
+    let config = machine::load_settings(
+        Role::Worker,
         args.manager_url.as_deref(),
         args.manager_token.clone(),
         &state_dir,

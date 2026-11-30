@@ -1,41 +1,70 @@
-//! Where the worker's settings come from.
+//! Startup shared by every machine (workers and clients): the machine key and
+//! where the settings come from.
 //!
 //! - With a manager URL (`--manager-url` / `MANAGER_URL`): fetched from the
 //!   manager with a request signed by this machine's key, and saved to the
-//!   state directory so the worker still starts while the manager is down.
+//!   state directory so the machine still starts while the manager is down.
 //! - Without one: read from the environment (and `.env`). For local
 //!   development only.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 
-use scanmanager_core::Config;
-use scanmanager_core::identity::NodeKey;
-use scanmanager_core::manager::Auth;
+use crate::Config;
+use crate::identity::NodeKey;
+use crate::manager::Auth;
 
 pub const KEY_FILE: &str = "node.key";
 pub const CACHE_FILE: &str = "config.json";
 
-/// `<local data dir>/scanmanager/worker`, e.g. `%LOCALAPPDATA%\scanmanager\worker`
-/// on Windows or `~/.local/share/scanmanager/worker` on Linux.
-pub fn default_state_dir() -> PathBuf {
+/// What a machine is registered as with the manager.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Worker,
+    Client,
+}
+
+impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Worker => "worker",
+            Role::Client => "client",
+        }
+    }
+}
+
+impl fmt::Display for Role {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// `<local data dir>/scanmanager/<role>`, e.g. `%LOCALAPPDATA%\scanmanager\worker`
+/// on Windows or `~/.local/share/scanmanager/client` on Linux.
+pub fn default_state_dir(role: Role) -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("scanmanager")
-        .join("worker")
+        .join(role.as_str())
 }
 
 pub fn load_key(state_dir: &Path) -> eyre::Result<NodeKey> {
     NodeKey::load_or_create(&state_dir.join(KEY_FILE))
 }
 
-pub async fn load(
+/// Loads this machine's settings (see the module docs) and checks the manager
+/// has it registered with the expected `role`.
+pub async fn load_settings(
+    role: Role,
     manager_url: Option<&str>,
     manager_token: Option<String>,
     state_dir: &Path,
 ) -> eyre::Result<Config> {
     let Some(url) = manager_url else {
-        tracing::warn!("MANAGER_URL is not set, reading settings from the environment (development only)");
-        return Ok(from_env());
+        tracing::warn!(
+            "MANAGER_URL is not set, reading settings from the environment (development only)"
+        );
+        return Ok(from_env(role));
     };
 
     let auth = match manager_token {
@@ -45,9 +74,9 @@ pub async fn load(
     };
     let config = Config::load(url, auth, &state_dir.join(CACHE_FILE)).await?;
 
-    if config.role != "worker" {
+    if config.role != role.as_str() {
         eyre::bail!(
-            "the manager has this machine ({}) registered as a {}, not a worker",
+            "the manager has this machine ({}) registered as a {}, not a {role}",
             config.node_id,
             config.role
         );
@@ -59,10 +88,10 @@ pub async fn load(
     Ok(config)
 }
 
-fn from_env() -> Config {
+fn from_env(role: Role) -> Config {
     Config {
         node_id: "local".into(),
-        role: "worker".into(),
+        role: role.as_str().into(),
         name: None,
         values: std::env::vars().collect(),
         missing: vec![],
