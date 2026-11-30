@@ -5,7 +5,7 @@ mod statics;
 mod storage;
 mod workflows;
 
-mod apalistests;
+use init::Command;
 
 // Avoid musl's default allocator due to lackluster performance
 // https://nickb.dev/blog/default-musl-allocator-considered-harmful-to-performance
@@ -13,34 +13,36 @@ mod apalistests;
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-#[tracing::instrument]
 #[tokio::main]
 async fn main() -> Result<(), Report> {
-    init::initialize()?;
-    println!("Hello, world!");
+    let args = init::initialize()?;
 
-    let redis_url = std::env::var("REDIS_URL")?;
-    tracing::info!("Redis URL: {}", &redis_url);
+    let redis_url = std::env::var("REDIS_URL")
+        .map_err(|_| eyre::eyre!("REDIS_URL is not set"))?;
+    let mut storage = workflows::connect(&redis_url).await?;
 
-    let conn = apalis_redis::connect(redis_url).await?;
-    let storage = apalis_redis::RedisStorage::new(conn);
-
-    let storageclone = storage.clone();
-    let worker_task = tokio::spawn(async move {
-        tracing::info!("Starting worker");
-
-        if let Err(e) = workflows::workflow_worker(storageclone).await {
-            tracing::error!("Worker failed: {:?}", e);
+    match args.command {
+        Command::Work { name } => {
+            let name = name.unwrap_or_else(default_worker_name);
+            tracing::info!(%name, queue = scanmanager_core::QUEUE, "Starting worker");
+            workflows::run_worker(storage, name).await?;
         }
-    });
-
-    tracing::trace!("Sending image task");
-
-    workflows::workflow_newtask(storage, image::open("./tmp/bilevel.jpg")?).await?;
-
-    tracing::trace!("Waiting for task to complete");
-
-    worker_task.await?;
+        Command::Enqueue { paths } => {
+            for path in &paths {
+                let file = workflows::enqueue_file(&mut storage, path).await?;
+                println!("queued {} ({})", file.name, file.file_key);
+            }
+        }
+    }
 
     Ok(())
+}
+
+/// Unique per process, so several workers can run side by side (even on one host).
+fn default_worker_name() -> String {
+    let host = std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .unwrap_or_else(|_| "unknown".into());
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    format!("scanmanager-worker-{}-{}", host.to_lowercase(), &id[..8])
 }

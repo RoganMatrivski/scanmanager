@@ -4,9 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-apalis = "1.0"
-apalis-workflow = "1.0"
-eyre = "0.6"
+apalis-redis = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 
 # Progenitor dependencies

@@ -17,13 +17,17 @@
 //! - query -> any option the backend supports. Some are mandatory: azblob needs
 //!            `endpoint` (verified: building fails with "endpoint is empty" without it).
 //!
-//! Extra options (e.g. secrets) can come from `STORAGE_OPT_<NAME>` env vars when
-//! using `from_env`: `STORAGE_OPT_APPLICATION_KEY_ID=...` becomes the option
-//! `application_key_id`, and overrides the same key in the URI.
+//! Extra options (e.g. secrets) can come from `<PREFIX>_OPT_<NAME>` env vars when
+//! using `from_env_prefixed`: `APP_STORAGE_OPT_ACCESS_KEY_ID=...` becomes the
+//! option `access_key_id`, and overrides the same key in the URI. Each store has
+//! its own prefix (`APP_STORAGE`, `ARCHIVE_STORAGE`, ...); `from_env` uses `STORAGE`.
 //!
 //! Credentials are best kept out of the URI: OpenDAL loads them from each
 //! provider's standard environment/credential chain (AWS_*, GOOGLE_APPLICATION_CREDENTIALS,
 //! AZURE_*, ...). Extra options can also be appended to the query string.
+
+// General-purpose storage API: not every method is used by the pipeline yet.
+#![allow(dead_code)]
 
 use std::time::Duration;
 
@@ -31,8 +35,7 @@ use opendal::{Buffer, Error, ErrorKind, Operator, Result};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 const DEFAULT_PRESIGN_SECS: u64 = 3600;
-const URI_ENV: &str = "STORAGE_URI";
-const OPT_PREFIX: &str = "STORAGE_OPT_";
+const DEFAULT_ENV_PREFIX: &str = "STORAGE";
 
 #[derive(Clone)]
 pub struct Storage {
@@ -72,23 +75,35 @@ impl Storage {
     /// Build from `STORAGE_URI`, plus any `STORAGE_OPT_<NAME>` variables as extra
     /// options (name lowercased), so secrets can stay out of the URI.
     pub fn from_env() -> Result<Self> {
-        Self::from_vars(std::env::vars())
+        Self::from_env_prefixed(DEFAULT_ENV_PREFIX)
     }
 
-    /// Same as [`from_env`](Self::from_env) but reads from any `(key, value)`
-    /// source instead of the process environment (handy for tests).
-    pub fn from_vars(vars: impl IntoIterator<Item = (String, String)>) -> Result<Self> {
+    /// Build from `<prefix>_URI` plus any `<prefix>_OPT_<NAME>` variables,
+    /// e.g. `from_env_prefixed("ARCHIVE_STORAGE")` reads `ARCHIVE_STORAGE_URI`.
+    pub fn from_env_prefixed(prefix: &str) -> Result<Self> {
+        Self::from_vars(prefix, std::env::vars())
+    }
+
+    /// Same as [`from_env_prefixed`](Self::from_env_prefixed) but reads from any
+    /// `(key, value)` source instead of the process environment (handy for tests,
+    /// or for config fetched from the manager).
+    pub fn from_vars(
+        prefix: &str,
+        vars: impl IntoIterator<Item = (String, String)>,
+    ) -> Result<Self> {
+        let uri_key = format!("{prefix}_URI");
+        let opt_prefix = format!("{prefix}_OPT_");
         let mut uri = None;
         let mut opts = Vec::new();
         for (k, v) in vars {
-            if k == URI_ENV {
+            if k == uri_key {
                 uri = Some(v);
-            } else if let Some(name) = k.strip_prefix(OPT_PREFIX).filter(|n| !n.is_empty()) {
+            } else if let Some(name) = k.strip_prefix(&opt_prefix).filter(|n| !n.is_empty()) {
                 opts.push((name.to_lowercase(), v));
             }
         }
         let uri = uri
-            .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, format!("{URI_ENV} is not set")))?;
+            .ok_or_else(|| Error::new(ErrorKind::ConfigInvalid, format!("{uri_key} is not set")))?;
         Self::from_uri_with(&uri, opts)
     }
 
@@ -149,6 +164,10 @@ impl Storage {
 
     pub async fn read(&self, key: &str) -> Result<Vec<u8>> {
         Ok(self.op.read(key).await?.to_vec())
+    }
+
+    pub async fn exists(&self, key: &str) -> Result<bool> {
+        self.op.exists(key).await
     }
 
     pub async fn delete(&self, key: &str) -> Result<()> {
@@ -216,8 +235,9 @@ mod tests {
             ("UNRELATED", "x"),
         ]
         .map(|(k, v)| (k.to_string(), v.to_string()));
-        assert!(Storage::from_vars(vars).is_ok());
-        assert!(Storage::from_vars(Vec::new()).is_err()); // STORAGE_URI missing
+        assert!(Storage::from_vars("STORAGE", vars.clone()).is_ok());
+        assert!(Storage::from_vars("STORAGE", Vec::new()).is_err()); // STORAGE_URI missing
+        assert!(Storage::from_vars("ARCHIVE_STORAGE", vars).is_err()); // other prefix ignored
     }
 
     #[tokio::test]
@@ -248,5 +268,23 @@ mod tests {
             .layer(opendal::layers::LoggingLayer::default());
         s.create("y.txt", "ok", None).await.unwrap();
         assert_eq!(s.read("y.txt").await.unwrap(), b"ok");
+    }
+
+    #[tokio::test]
+    async fn fs_relative_root_via_opt() {
+        let dir = std::env::temp_dir().join(format!("sm-storage-{}", uuid::Uuid::new_v4()));
+        let vars = [
+            ("APP_STORAGE_URI".to_string(), "fs:///".to_string()),
+            (
+                "APP_STORAGE_OPT_ROOT".to_string(),
+                dir.to_string_lossy().into_owned(),
+            ),
+        ];
+        let s = Storage::from_vars("APP_STORAGE", vars).unwrap();
+        s.create("a.txt", "x", None).await.unwrap();
+        assert!(dir.join("a.txt").exists());
+        assert!(s.exists("a.txt").await.unwrap());
+        s.delete("a.txt").await.unwrap();
+        assert!(!s.exists("a.txt").await.unwrap());
     }
 }

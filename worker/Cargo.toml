@@ -4,38 +4,34 @@ version = "0.1.0"
 authors = ["Robin Mauritz <robinmauritzrm@gmail.com>"]
 edition = "2024"
 
-worker = { path = "../worker" }
-scanmanager-core = { path = "../core" }
-scanmanager-imgproc = { path = "../imgproc" }
-
 [target.'cfg(target_env = "musl")'.dependencies]
 mimalloc = "^0.1.52"
 
 [dependencies]
+scanmanager-core = { path = "../core" }
+scanmanager-imgproc = { path = "../imgproc" }
+
 apalis = "1.0.0"
-apalis-file-storage = "1.0.0"
+apalis-redis = "1.0.0"
 apalis-workflow = "1.0.0"
 clap = { version = "^4.6", features = ["derive"] }
 color-eyre = { version = "0.6", features = ["capture-spantrace"] }
+dotenvy = "0.15.7"
 eyre = "0.6"
 image = "0.25.10"
-imageproc = "0.27.0"
-ndarray = "0.17.2"
-opendal = { version = "0.59.5", features = ["services-fs"] }
-ort = "2.0.0-rc.15"
-oxiarc-tiff = "0.4.2"
-postcard = { version = "1.1.3", features = ["use-std"] }
-reqwest = { version = "0.13.5", features = ["json", "multipart"] }
-serde = "1.0.229"
-tokio = { version = "1.54.1", features = ["full", "macros", "rt", "rt-multi-thread"] }
+serde_json = "1"
+opendal = { version = "0.59.5", features = [
+    "services-fs",
+    "services-memory",
+    "services-s3",
+    "services-gcs",
+    "services-azblob",
+    "services-b2",
+] }
+reqwest = { version = "0.13.5", features = ["json", "multipart", "query"] }
+serde = { version = "1.0.229", features = ["derive"] }
+tokio = { version = "1.54.1", features = ["full"] }
 tracing = "0.1.44"
 tracing-error = "0.2.1"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 uuid = { version = "1.29.0", features = ["v4"] }
-webp = "0.3.1"
-scanmanager-imgproc = { path = "../imgproc" }
-apalis-redis = "1.0.0"
-dotenvy = "0.15.7"
-
-[profile.dev.package.backtrace]
-opt-level = 3

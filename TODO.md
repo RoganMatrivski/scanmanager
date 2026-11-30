@@ -1,6 +1,6 @@
 # ScanManager TODO
 
-_Last updated: 2026-11-20_
+_Last updated: 2026-11-20 (Phases 0–4 done)_
 
 ## Architecture (agreed)
 
@@ -19,48 +19,53 @@ _Last updated: 2026-11-20_
 - **manager** (Cloudflare Worker): config service, authenticated per node.
 - **Storage**: OpenDAL → S3/R2 (`fs://` for local dev). This store must be shared because each workflow step can run on a different worker.
 
-Target pipeline: `fetch → orient+process → paperless → release → finish`
+Current pipeline: `prepare → paperless → finish`. Target: `fetch → prepare → paperless → release → finish`
 
 ---
 
-## Phase 0: Finish migration from `D:\apalis-test`
+## Phase 0: Finish migration from `D:\apalis-test` ✅
 
-- [ ] `worker/Cargo.toml`: move `scanmanager-core` / `scanmanager-imgproc` from `[package]` to `[dependencies]`, remove the self-dependency `worker = { path = "../worker" }` and the duplicate `scanmanager-imgproc` line.
-- [ ] Move `[profile.dev.package.backtrace]` to the root `Cargo.toml` (cargo ignores profiles in non-root packages).
-- [ ] Verify the swapped rotation in `imgproc/src/orient.rs` (`Clockwise`→`rotate270`, `CounterClockwise`→`rotate90`) by running the samples in `worker/tmp/images/`.
-- [ ] Delete `dummy/`, `worker/src/apalistests.rs`, orphan PNGs in `worker/tmp/temps/`, and unused imports.
-- [ ] One git repo at `D:\scanmanager`: remove nested `.git` dirs and add a root `.gitignore` (`target/`, `tmp/`, `.env`, `.wrangler/`, `node_modules/`). Commit a baseline.
-- [ ] Archive `D:\apalis-test`.
+- [x] `worker/Cargo.toml`: dependencies fixed (core/imgproc in `[dependencies]`, self-dependency removed); profile moved to the root `Cargo.toml`.
+- [x] Swapped rotation in `imgproc/src/orient.rs` verified correct (12/12 rotated samples upright).
+- [x] Deleted `dummy/`, `apalistests.rs`, `ingest.rs` stub, orphan temp PNGs.
+- [x] One root git repo + `.gitignore`; baseline commit.
+- [x] `imgproc` now enables serde `derive` itself (it only compiled through feature unification before).
+- [ ] Archive `D:\apalis-test` (manual).
 
-## Phase 1: Shared types in `core`
+## Phase 1: Shared queue config in `core` ✅
 
-- [ ] Single `FileData` + `Payload` in `core`; remove the duplicate in `worker/src/workflows/filedata.rs` (keep `DynamicImage`/`Images` impls in worker or behind a feature).
-- [ ] Add `IngestJob { client: NodeId/ticket, hash: blake3, name, size, mime }` to `core`.
-- [ ] **Set an explicit apalis queue name.** apalis-redis 1.0 names the queue `std::any::type_name::<T>()` (`apalis-redis-1.0.0/src/lib.rs:112`), so if client and worker use different type paths, jobs go to different queues without any error.
+- [x] `core::QUEUE` + `core::redis_config()`: explicit queue name, so type paths no longer matter.
+- [x] Duplicate `core/src/filedata.rs` removed; worker's `FileData` is the only one.
+- [ ] `IngestJob` type in `core` (Phase 7).
 
-## Phase 2: Storage on OpenDAL (S3/R2)
+## Phase 2: Storage on OpenDAL ✅
 
-- [ ] `worker/Cargo.toml`: enable `services-s3` (+ `services-gcs` / `services-azblob` if wanted). Currently only `services-fs`.
-- [ ] `storage.rs`: add `from_env_prefixed(prefix)` → reads `<PREFIX>_URI` + `<PREFIX>_OPT_*` (`from_vars` already takes any key/value source, so manager config can feed it later).
-- [ ] `statics.rs`: build `APP_STORAGE` / `ARCHIVE_STORAGE` from env instead of hard-coded `fs` paths; add `RetryLayer`.
-- [ ] `.env.example` with `APP_STORAGE_URI=fs://./tmp/temps`, `ARCHIVE_STORAGE_URI=fs://./tmp/archives`.
-- [ ] Bucket lifecycle rule on the temp prefix (e.g. expire after 7 days) as a backstop for orphans.
+- [x] opendal `services-s3/gcs/azblob/b2/memory/fs` enabled.
+- [x] `Storage::from_env_prefixed(prefix)` reads `<PREFIX>_URI` + `<PREFIX>_OPT_*`.
+- [x] `APP_STORAGE` / `ARCHIVE_STORAGE` built from env, with `RetryLayer`.
+- [x] `worker/.env.example`.
+- [ ] Test against a real S3/R2 bucket.
+- [ ] Bucket lifecycle rule on the temp prefix (bucket setting, manual).
 
-## Phase 3: Pipeline correctness
+## Phase 3: Pipeline correctness ✅
 
-- [ ] `process`: upload `images.archive` to `ARCHIVE_STORAGE` (existing TODO at `worker/src/workflows/process.rs:10`).
-- [ ] Store the OCR output under a `.webp` key (it is currently written back under the original `.png` key).
-- [ ] Fix the process → paperless data mismatch: `paperless` expects postcard `Images`, but `process` writes raw WebP. Plan: paperless reads raw bytes.
-- [ ] Optionally merge `orient` + `process` into one step (avoids a storage round trip; was the old "up → down → up" TODO).
-- [ ] Wire `paperless` into the workflow.
-- [ ] `paperless`: check whether the file is already uploaded (checksum lookup) before uploading, so retries don't create duplicates.
-- [ ] `finish`: delete intermediate files from `APP_STORAGE`.
+Pipeline is now `prepare → paperless → finish`.
+- [x] `prepare` = orient + classify + encode in one step (no storage round trip).
+- [x] Archive copy written to `ARCHIVE_STORAGE` as `<original stem>.<ext>`. An identical existing copy is reused; a different file gets `<stem>-<8 hex>.<ext>`.
+- [x] OCR copy keeps the original name (`<stem>.webp`), used as the Paperless upload filename.
+- [x] `FileData.name` carries the original file name; temp keys stay UUID-based.
+- [x] `paperless` wired in: skipped with a warning when `PAPERLESS_URL` is unset; polls `/api/tasks/?task_id=` (v9 list and v10 paginated shapes).
+- [x] Paperless retries can't duplicate: a `<key>.paperless` marker stores the task ID (Paperless ≥3 accepts duplicates by default, and its checksum format varies by version, so no checksum lookup).
+- [x] `finish` deletes the working file and marker.
+- [ ] Test `paperless` against a real Paperless instance.
 
-## Phase 4: Multi-worker readiness
+## Phase 4: Multi-worker readiness ✅
 
-- [ ] Confirm and configure apalis-redis orphan/heartbeat re-enqueue for workers that die mid-task.
-- [ ] Every step idempotent (at-least-once delivery).
-- [ ] Each worker has its own iroh keypair, registered in manager.
+- [x] `batch_size(1)`: the default 10 let one worker grab the whole backlog (verified: 8/0 before, 9/5 after).
+- [x] Heartbeat 10s × 3 missed: a killed worker's tasks were re-queued and finished by another worker (verified 7/7).
+- [x] Unique worker names (`scanmanager-worker-<host>-<random>`, or `--name`).
+- [x] `worker work` / `worker enqueue <paths>` subcommands replace the hard-coded test.
+- [ ] Each worker gets its own iroh keypair registered in manager (Phase 5/7).
 
 ## Phase 5: Manager = config service
 
@@ -86,7 +91,6 @@ Target pipeline: `fetch → orient+process → paperless → release → finish`
 - [ ] Worker `fetch` step: dial client, download by hash into `APP_STORAGE` → `FileData`. Backoff + max attempts/deadline for offline clients.
 - [ ] Worker `release` step: separate, retryable, idempotent; runs **only after the file is safely stored** (archive uploaded).
 - [ ] Dedupe: hash as job identity, or `fetch` skips hashes it has already seen.
-- [ ] Replace the hard-coded test in `worker/src/main.rs` with a real `work` entrypoint.
 
 ---
 

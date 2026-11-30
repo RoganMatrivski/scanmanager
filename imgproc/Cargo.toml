@@ -10,5 +10,5 @@ imageproc = "0.27.0"
 ndarray = "0.17.2"
 ort = "=2.0.0-rc.15"
 oxiarc-tiff = "0.4.2"
-serde = "1.0.229"
+serde = { version = "1.0.229", features = ["derive"] }
 webp = "0.3.1"
