@@ -5,9 +5,10 @@
 //! [`Auth`]. Build one with [`client`].
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use eyre::{Context, eyre};
+use eyre::eyre;
 use reqwest::header::{AUTHORIZATION, HeaderValue};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -111,12 +112,57 @@ impl Config {
 
     /// Same as [`fetch`](Self::fetch) with any kind of machine credentials.
     pub async fn fetch_with(manager_url: &str, auth: Auth) -> eyre::Result<Self> {
-        let resolved = client(manager_url, auth)?
+        Self::try_fetch(manager_url, auth).await.map_err(|e| e.report)
+    }
+
+    /// Fetches the settings and saves them to `cache`. If the manager can't
+    /// be reached (network error, timeout, 5xx), falls back to the settings
+    /// saved by the last successful fetch, so a machine keeps working while
+    /// the manager is down.
+    ///
+    /// When the manager answers but refuses (e.g. 401 because the machine
+    /// was removed), the cache is *not* used: that's a decision, not an
+    /// outage.
+    ///
+    /// The cache holds passwords; keep it somewhere only this machine's user
+    /// can read (on Unix it is created with mode 0600).
+    pub async fn load(manager_url: &str, auth: Auth, cache: &Path) -> eyre::Result<Self> {
+        match Self::try_fetch(manager_url, auth).await {
+            Ok(config) => {
+                if let Err(e) = config.save_cache(manager_url, cache) {
+                    tracing::warn!(path = %cache.display(), "Couldn't save settings cache: {e:#}");
+                }
+                Ok(config)
+            }
+            Err(FetchError { report, outage: true }) => match Self::read_cache(manager_url, cache) {
+                Ok(Some((config, fetched_at))) => {
+                    tracing::warn!(
+                        path = %cache.display(),
+                        age_secs = now_secs().saturating_sub(fetched_at),
+                        "Manager unreachable, using the last saved settings: {report:#}"
+                    );
+                    Ok(config)
+                }
+                Ok(None) => Err(report.wrap_err("manager unreachable and no saved settings")),
+                Err(e) => Err(report.wrap_err(format!(
+                    "manager unreachable and the saved settings are unusable: {e:#}"
+                ))),
+            },
+            Err(FetchError { report, .. }) => Err(report),
+        }
+    }
+
+    async fn try_fetch(manager_url: &str, auth: Auth) -> Result<Self, FetchError> {
+        let resolved = client(manager_url, auth)
+            .map_err(|report| FetchError { report, outage: false })?
             .get_config()
             .send()
             .await
-            .map_err(describe)
-            .wrap_err_with(|| format!("fetching settings from {manager_url}"))?
+            .map_err(|e| {
+                let mut e = FetchError::from(e);
+                e.report = e.report.wrap_err(format!("fetching settings from {manager_url}"));
+                e
+            })?
             .into_inner();
 
         Ok(Self {
@@ -147,16 +193,88 @@ impl Config {
     pub fn vars(&self) -> impl Iterator<Item = (String, String)> + '_ {
         self.values.iter().map(|(k, v)| (k.clone(), v.clone()))
     }
+
+    fn save_cache(&self, manager_url: &str, path: &Path) -> eyre::Result<()> {
+        let cached = Cached {
+            manager_url: manager_url.to_string(),
+            fetched_at: now_secs(),
+            config: self.clone(),
+        };
+        let json = serde_json::to_vec_pretty(&cached)?;
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        // write then rename, so a crash never leaves half a file
+        let tmp = path.with_extension("tmp");
+        {
+            let mut options = std::fs::OpenOptions::new();
+            options.write(true).create(true).truncate(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut file = options.open(&tmp)?;
+            std::io::Write::write_all(&mut file, &json)?;
+            file.sync_all()?;
+        }
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    /// The cached settings and when they were fetched, if there are any for
+    /// this manager.
+    fn read_cache(manager_url: &str, path: &Path) -> eyre::Result<Option<(Self, u64)>> {
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let cached: Cached = serde_json::from_slice(&bytes)?;
+        if cached.manager_url != manager_url {
+            tracing::warn!(
+                cached = %cached.manager_url,
+                "Saved settings are from a different manager, ignoring them"
+            );
+            return Ok(None);
+        }
+        Ok(Some((cached.config, cached.fetched_at)))
+    }
+}
+
+/// What's saved on disk after a successful fetch.
+#[derive(Serialize, Deserialize)]
+struct Cached {
+    manager_url: String,
+    fetched_at: u64,
+    config: Config,
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
+}
+
+struct FetchError {
+    report: eyre::Report,
+    /// The manager couldn't be reached or failed (network, timeout, 5xx), as
+    /// opposed to answering with a refusal (4xx).
+    outage: bool,
 }
 
 /// Turns progenitor errors into something readable (the manager answers
 /// errors with `{"error": "..."}`).
-fn describe(e: progenitor::progenitor_client::Error<crate::types::Error>) -> eyre::Report {
-    use progenitor::progenitor_client::Error as E;
-    match e {
-        E::ErrorResponse(r) => eyre!("manager answered {}: {}", r.status(), r.error),
-        E::UnexpectedResponse(r) => eyre!("manager answered {}", r.status()),
-        other => eyre!(other.to_string()),
+impl From<progenitor::progenitor_client::Error<crate::types::Error>> for FetchError {
+    fn from(e: progenitor::progenitor_client::Error<crate::types::Error>) -> Self {
+        use progenitor::progenitor_client::Error as E;
+        let status = e.status();
+        let report = match e {
+            E::ErrorResponse(r) => eyre!("manager answered {}: {}", r.status(), r.error),
+            E::UnexpectedResponse(r) => eyre!("manager answered {}", r.status()),
+            other => eyre!(other.to_string()),
+        };
+        // no HTTP status: couldn't connect, timed out, or a garbled response
+        let outage = status.is_none_or(|s| s.is_server_error());
+        Self { report, outage }
     }
 }
 
@@ -171,6 +289,43 @@ mod tests {
             "scanmanager-v1\nGET\n/config\n1700000000\n\
              e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
+    }
+
+    fn sample() -> Config {
+        Config {
+            node_id: "abc".into(),
+            role: "worker".into(),
+            name: None,
+            values: [("REDIS_URL".to_string(), "redis://x".to_string())].into(),
+            missing: vec![],
+        }
+    }
+
+    #[test]
+    fn cache_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state/config.json");
+        sample().save_cache("http://m", &path).unwrap();
+        let (config, _) = Config::read_cache("http://m", &path).unwrap().unwrap();
+        assert_eq!(config, sample());
+        // other manager: ignored
+        assert!(Config::read_cache("http://other", &path).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn load_falls_back_to_cache_when_manager_is_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        // nothing listens on port 9 (discard) here
+        let url = "http://127.0.0.1:9";
+        let key = NodeKey::generate().unwrap();
+
+        let err = Config::load(url, Auth::Signed(key.clone()), &path).await.unwrap_err();
+        assert!(format!("{err:#}").contains("no saved settings"), "{err:#}");
+
+        sample().save_cache(url, &path).unwrap();
+        let config = Config::load(url, Auth::Signed(key), &path).await.unwrap();
+        assert_eq!(config, sample());
     }
 
     /// End-to-end against a running manager:
@@ -213,6 +368,15 @@ mod tests {
         assert_eq!(config.role, "worker");
         assert_eq!(config.get("rust-test"), Some("hello"));
 
+        // load() saves the settings...
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("config.json");
+        Config::load(&url, Auth::Signed(key.clone()), &cache).await.unwrap();
+        assert!(cache.exists());
+
+        // ...but a removed machine is refused even though a cache exists
         admin.delete_node().id(id.as_str()).send().await.unwrap();
+        let err = Config::load(&url, Auth::Signed(key), &cache).await.unwrap_err();
+        assert!(format!("{err:#}").contains("401"), "{err:#}");
     }
 }
