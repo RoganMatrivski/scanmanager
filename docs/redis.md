@@ -26,6 +26,8 @@ ACL SETUSER scanmanager-client reset on >CHANGE-ME
   (+zadd %W~scanmanager:scheduled)
   (+setnx +expire %W~scanmanager:idempotency:*)
   (+publish &tasks:scanmanager:*)
+  (+sismember %R~scanmanager:dead)
+  (+hget %R~scanmanager:meta:*)
 ```
 
 (Put it on one line in `redis-cli`, and add it to your `aclfile` or run
@@ -36,22 +38,31 @@ scripts, but every command inside a script is checked against the ACL too.
 Each selector ties one write command to the one key it is meant for. These
 are exactly the commands and keys `batch_push.lua` uses.
 
-Tested on Redis 7 with `worker enqueue` (same code path as the client):
+The last two selectors are read-only and let the client follow its own jobs
+(`core::ingest::task_state`): `SISMEMBER` on the dead set and `HGET` on a
+task's metadata (`status`, and `result`, which names the next step's task).
+The client can only ask about task IDs it already knows; it can't list them.
+
+Tested on Redis 7 with the real client logged in as `scanmanager-client`:
 
 | Action as `scanmanager-client`                 | Result  |
 |------------------------------------------------|---------|
 | Enqueue jobs                                   | works   |
-| Read job data (`HGETALL scanmanager:data`)     | NOPERM  |
+| Check a job it queued (`HGET meta:<id> status`, `SISMEMBER dead <id>`) | works |
+| Read job data (`HGET`/`HGETALL scanmanager:data`) | NOPERM |
+| List or browse (`HGETALL` meta, `SMEMBERS` dead, `LRANGE` active, `SISMEMBER` done) | NOPERM |
 | Take or delete jobs (`LPOP`/`DEL scanmanager:active`) | NOPERM |
 | Any other key (`GET`, `SET`), `FLUSHDB`, `CONFIG` | NOPERM |
 | The same through `EVAL`                        | ACL failure in script |
 
-What it can still do: add junk jobs, and overwrite the metadata hash of a job
-whose ID it knows. Job IDs are ULIDs it can't read back, so the second is
+What it can still do: add junk jobs, read the status and result of a job whose
+ID it knows (the result holds the job's file name and hash), and overwrite the
+metadata hash of such a job. Job IDs are ULIDs it can't read back, so the second is
 hard to aim. Workers must treat job contents as untrusted input either way.
 
 If apalis-redis is upgraded, check `lua/batch_push.lua` for new commands or
-keys, and update this ACL.
+keys, and `core/src/ingest.rs` (`task_state`) for the keys it reads, and update
+this ACL.
 
 ## Worker login
 
