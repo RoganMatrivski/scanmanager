@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "imgproc", "worker"]
+members = ["client", "core", "imgproc", "worker"]
 
 [profile.dev.package.backtrace]
 opt-level = 3
