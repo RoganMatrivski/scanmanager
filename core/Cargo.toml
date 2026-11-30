@@ -9,5 +9,6 @@ serde = { version = "1.0", features = ["derive"] }
 
 # Progenitor dependencies
 futures = "0.3"
+regress = "0.10"
 progenitor = { git = "https://github.com/oxidecomputer/progenitor" }
 reqwest = { version = "0.13", features = ["json", "query", "stream"] }

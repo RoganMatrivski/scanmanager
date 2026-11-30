@@ -33,6 +33,8 @@ app.onError((err, c) => {
 const openapi = fromHono(app, {
 	docs_url: "/docs",
 	openapi_url: "/openapi.json",
+	// progenitor (the Rust client in core) only reads OpenAPI 3.0
+	openapiVersion: "3",
 	schema: {
 		info: {
 			title: "ScanManager Manager API",
