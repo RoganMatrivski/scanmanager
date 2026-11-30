@@ -23,10 +23,14 @@ pub struct Store {
 
 impl Store {
     pub async fn open(dir: &Path) -> eyre::Result<Self> {
+        Self::open_with_gc(dir, Duration::from_secs(60)).await
+    }
+
+    pub async fn open_with_gc(dir: &Path, gc_interval: Duration) -> eyre::Result<Self> {
         std::fs::create_dir_all(dir)?;
         let mut options = Options::new(dir);
         options.gc = Some(GcConfig {
-            interval: Duration::from_secs(60),
+            interval: gc_interval,
             add_protected: None,
         });
         let inner = FsStore::load_with_opts(dir.join("blobs.db"), options)
@@ -82,5 +86,31 @@ impl Store {
             }
         }
         Ok(names)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn untagged_blobs_are_collected() {
+        let dir = tempfile::tempdir().unwrap();
+        // big enough to be stored as a file, not inline in the database
+        let file = dir.path().join("scan.jpg");
+        std::fs::write(&file, vec![7u8; 100_000]).unwrap();
+
+        let store = Store::open_with_gc(&dir.path().join("blobs"), Duration::from_millis(500))
+            .await
+            .unwrap();
+        let hash = store.add(&file, "scan.jpg").await.unwrap();
+        assert_eq!(store.pending().await.unwrap(), vec![("scan.jpg".to_string(), hash)]);
+
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(store.inner.blobs().has(hash).await.unwrap(), "tagged blob kept");
+
+        assert_eq!(store.untag(hash).await.unwrap(), vec!["scan.jpg".to_string()]);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert!(!store.inner.blobs().has(hash).await.unwrap(), "untagged blob collected");
     }
 }
