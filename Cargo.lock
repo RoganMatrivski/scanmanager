@@ -3913,7 +3913,9 @@ dependencies = [
  "regress 0.10.5",
  "reqwest",
  "serde",
+ "sha2 0.10.9",
  "tempfile",
+ "tokio",
  "tracing",
 ]
 
