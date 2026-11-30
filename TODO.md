@@ -1,6 +1,6 @@
 # ScanManager TODO
 
-_Last updated: 2026-11-30 (Phases 0–5 done)_
+_Last updated: 2026-11-30 (Phases 0–6 done)_
 
 ## How it fits together
 
@@ -93,11 +93,13 @@ The pipeline is now `prepare → paperless → finish`.
 - [ ] Create the client and worker logins on the real Redis and turn on TLS (do by hand, see `docs/redis.md`).
 - [ ] Set `ADMIN_TOKEN` and the Redis secrets with `wrangler secret put`, then deploy (do by hand).
 
-## Phase 6: Load settings from the manager (Rust side)
+## Phase 6: Load settings from the manager (Rust side) ✅
 
-- [ ] Add `core::Config::fetch(manager_url)` to download settings using the signed requests from Phase 5 (sign with the iroh key; format in `manager/README.md`, Node version in `manager/scripts/smoke.mjs`).
-- [ ] Save the last working settings to disk, so a machine keeps working if the manager is down.
-- [ ] Have the worker use these settings instead of `.env` and hard-coded values.
+- [x] `core::Config::fetch(manager_url, &key)` downloads the settings with a signed request. Every call through the generated client is signed by a progenitor hook (`core::manager::sign_request`), and `core::manager::client(url, Auth::…)` also covers token and admin calls.
+- [x] Each machine has its own key (`core::identity::NodeKey`), created on first start in the state directory. It's a plain ed25519 key in the same format iroh uses, so Phase 7 can make it the iroh key and each machine keeps a single identity. `worker id` prints the ID to register.
+- [x] `core::Config::load` saves the last working settings to disk and uses them when the manager can't be reached (network error, timeout, 5xx). A refusal (4xx, e.g. the machine was removed) doesn't fall back, so removing a machine still stops it.
+- [x] The worker takes its settings from the manager when `MANAGER_URL` is set, and from the environment / `.env` otherwise (development). Storage and Paperless are set up once at startup, so a bad setting fails immediately. The Paperless wait is now `PAPERLESS_TIMEOUT_SECS`.
+- [ ] Re-fetch settings while running (today: at startup only, so a change needs a restart).
 
 ## Phase 7: Getting files from the client (iroh)
 

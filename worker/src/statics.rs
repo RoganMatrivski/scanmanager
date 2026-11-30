@@ -1,19 +1,79 @@
 use opendal::layers::RetryLayer;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, OnceLock};
+use std::time::Duration;
+
+use eyre::Context;
+use scanmanager_core::Config;
 
 use crate::storage::Storage;
 
-fn storage_from_env(prefix: &str) -> Storage {
-    Storage::from_env_prefixed(prefix)
-        .unwrap_or_else(|e| panic!("Failed to initialize {prefix}: {e} (set {prefix}_URI)"))
-        .layer(RetryLayer::new())
+/// Everything the workflow steps need from the settings, built once at
+/// startup by [`init`].
+struct Statics {
+    app_storage: Storage,
+    archive_storage: Storage,
+    paperless: Option<Paperless>,
+}
+
+/// Paperless-ngx connection. `None` when `PAPERLESS_URL` isn't set.
+#[derive(Clone)]
+pub struct Paperless {
+    pub url: String,
+    pub api_key: Option<String>,
+    /// How long to wait for Paperless to finish a document
+    /// (`PAPERLESS_TIMEOUT_SECS`, default 300).
+    pub timeout: Duration,
+}
+
+static STATICS: OnceLock<Statics> = OnceLock::new();
+
+fn statics() -> &'static Statics {
+    STATICS
+        .get()
+        .expect("statics::init must run before any workflow step")
+}
+
+/// Builds storage and the Paperless settings from `config`. Fails early (at
+/// startup, not in the middle of a job) when something is missing or wrong.
+pub fn init(config: &Config) -> eyre::Result<()> {
+    let storage = |prefix: &str| -> eyre::Result<Storage> {
+        config.require(&format!("{prefix}_URI"))?;
+        Ok(Storage::from_vars(prefix, config.vars())
+            .wrap_err_with(|| format!("setting up {prefix}"))?
+            .layer(RetryLayer::new()))
+    };
+
+    let paperless = match config.get("PAPERLESS_URL").map(str::trim).filter(|u| !u.is_empty()) {
+        None => None,
+        Some(url) => Some(Paperless {
+            url: url.trim_end_matches('/').to_string(),
+            api_key: config.get("PAPERLESS_API_KEY").map(str::to_string),
+            timeout: Duration::from_secs(match config.get("PAPERLESS_TIMEOUT_SECS") {
+                None => 300,
+                Some(s) => s.parse().wrap_err("PAPERLESS_TIMEOUT_SECS must be a whole number")?,
+            }),
+        }),
+    };
+
+    let statics = Statics {
+        app_storage: storage("APP_STORAGE")?,
+        archive_storage: storage("ARCHIVE_STORAGE")?,
+        paperless,
+    };
+    STATICS
+        .set(statics)
+        .map_err(|_| eyre::eyre!("statics::init called twice"))
 }
 
 /// Shared working storage for files moving between pipeline steps. Must be
 /// reachable by every worker (S3/R2 in production), since each step can run
 /// on a different worker.
-pub static APP_STORAGE: LazyLock<Storage> = LazyLock::new(|| storage_from_env("APP_STORAGE"));
+pub static APP_STORAGE: LazyLock<Storage> = LazyLock::new(|| statics().app_storage.clone());
 
 /// Long-term storage for archival copies (lossless TIFF / AVIF).
 pub static ARCHIVE_STORAGE: LazyLock<Storage> =
-    LazyLock::new(|| storage_from_env("ARCHIVE_STORAGE"));
+    LazyLock::new(|| statics().archive_storage.clone());
+
+pub fn paperless() -> Option<&'static Paperless> {
+    statics().paperless.as_ref()
+}

@@ -85,9 +85,10 @@ Then register machines and settings, for example:
 M=https://scanmanager-manager.<account>.workers.dev
 A="Authorization: Bearer $ADMIN_TOKEN"
 
-# a worker that signs with its iroh key
+# a worker that signs with its key; get its ID on that machine with
+#   scanmanager-worker id
 curl -X PUT -H "$A" -H 'content-type: application/json' \
-  "$M/nodes/<hex iroh key>" -d '{"role":"worker","name":"scan-box-1"}'
+  "$M/nodes/<id>" -d '{"role":"worker","name":"scan-box-1"}'
 
 # a client that uses a token instead
 curl -X PUT -H "$A" -H 'content-type: application/json' \
@@ -105,6 +106,26 @@ curl -X PUT -H "$A" -H 'content-type: application/json' \
 
 Clients should get a Redis login that can only add jobs; see
 [`docs/redis.md`](../docs/redis.md).
+
+## On the machines
+
+A worker needs only the manager URL:
+
+```sh
+scanmanager-worker id                          # 1. print the ID, register it (above)
+MANAGER_URL=https://... scanmanager-worker work   # 2. run
+```
+
+On start it fetches `GET /config` (signed), then saves the result next to its
+key in the state directory (`--state-dir`, default
+`<local data dir>/scanmanager/worker`). If the manager can't be reached it
+starts from that saved copy. If the manager refuses (machine removed, wrong
+role), it doesn't start. Without `MANAGER_URL` the worker reads its settings
+from the environment / `.env`, for development.
+
+From Rust, `scanmanager_core::Config::load` does all of this, and
+`scanmanager_core::manager::client(url, Auth::...)` gives a signed client for
+any endpoint.
 
 ## Development
 

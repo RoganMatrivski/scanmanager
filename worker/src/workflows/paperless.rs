@@ -8,7 +8,6 @@ use crate::statics::APP_STORAGE;
 use crate::workflows::FileData;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
-const POLL_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// Key of the marker that records the Paperless task for this file, so a
 /// retried step polls the existing task instead of uploading a duplicate
@@ -20,16 +19,14 @@ pub fn marker_key(file: &FileData) -> String {
 /// Uploads the working file to Paperless (filename = original name) and waits
 /// for consumption. Skipped with a warning when `PAPERLESS_URL` is unset.
 pub async fn paperless(file: FileData) -> Result<FileData, BoxDynError> {
-    let base_url = std::env::var("PAPERLESS_URL")
-        .map(|s| s.trim_end_matches('/').to_string())
-        .unwrap_or_default();
-    if base_url.is_empty() {
+    let Some(settings) = crate::statics::paperless() else {
         warn!(name = %file.name, "PAPERLESS_URL is not set, skipping Paperless upload");
         return Ok(file);
-    }
+    };
+    let base_url = settings.url.as_str();
 
     let mut headers = HeaderMap::new();
-    if let Ok(api_key) = std::env::var("PAPERLESS_API_KEY") {
+    if let Some(api_key) = &settings.api_key {
         headers.insert(AUTHORIZATION, HeaderValue::from_str(&format!("Token {api_key}"))?);
     }
     let client = reqwest::Client::builder()
@@ -43,13 +40,13 @@ pub async fn paperless(file: FileData) -> Result<FileData, BoxDynError> {
         info!(name = %file.name, task_id = %id, "Already uploaded, resuming poll");
         id
     } else {
-        let id = upload(&client, &base_url, &file).await?;
+        let id = upload(&client, base_url, &file).await?;
         APP_STORAGE.create(&marker, id.clone(), None).await?;
         info!(name = %file.name, task_id = %id, "Uploaded to Paperless, waiting for processing");
         id
     };
 
-    wait_for_task(&client, &base_url, &task_id).await?;
+    wait_for_task(&client, base_url, &task_id, settings.timeout).await?;
     info!(name = %file.name, %task_id, "Paperless document processed");
     Ok(file)
 }
@@ -75,10 +72,15 @@ async fn upload(client: &reqwest::Client, base_url: &str, file: &FileData) -> ey
 /// Polls `/api/tasks/?task_id=` until the task completes. Handles both the
 /// paginated (API v10+, `{"results": [...]}`) and plain-list (older) shapes, and
 /// both upper- and lower-case status values.
-async fn wait_for_task(client: &reqwest::Client, base_url: &str, task_id: &str) -> eyre::Result<()> {
+async fn wait_for_task(
+    client: &reqwest::Client,
+    base_url: &str,
+    task_id: &str,
+    timeout: Duration,
+) -> eyre::Result<()> {
     let start = Instant::now();
     loop {
-        if start.elapsed() > POLL_TIMEOUT {
+        if start.elapsed() > timeout {
             eyre::bail!("Paperless task {task_id} timed out");
         }
         tokio::time::sleep(POLL_INTERVAL).await;

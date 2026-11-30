@@ -1,6 +1,18 @@
 use std::time::Duration;
 
-progenitor::generate_api!(spec = "../manager/openapi.json", interface = Builder);
+pub mod identity;
+pub mod manager;
+
+pub use manager::Config;
+
+// Client for the manager API. Every request goes through
+// `manager::sign_request`, which adds the credentials in `manager::Auth`.
+progenitor::generate_api!(
+    spec = "../manager/openapi.json",
+    interface = Builder,
+    inner_type = crate::manager::Auth,
+    pre_hook_async = crate::manager::sign_request,
+);
 
 /// Name of the apalis queue shared by every client and worker.
 ///
