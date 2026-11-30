@@ -1,0 +1,10 @@
+target/
+**/tmp/
+**/.env
+.git/
+.agents/
+.delta/
+.vscode/
+manager/*
+!manager/openapi.json
+docker/

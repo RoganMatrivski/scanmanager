@@ -1,0 +1,49 @@
+# Example: one client and one worker. Usually they run on different machines
+# (the client next to the scanner, workers wherever there is CPU); split this
+# file accordingly. Each container only needs the manager URL.
+#
+#   docker compose -f docker/compose.example.yml build
+#   docker compose -f docker/compose.example.yml run --rm client id   # register as "client"
+#   docker compose -f docker/compose.example.yml run --rm worker id   # register as "worker"
+#   docker compose -f docker/compose.example.yml up -d
+#
+# No ports need opening: client and worker find each other through iroh's
+# public relays (outbound UDP/HTTPS only).
+
+x-manager: &manager
+  MANAGER_URL: https://scanmanager-manager.example.workers.dev
+
+services:
+  client:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: client
+    restart: unless-stopped
+    environment:
+      <<: *manager
+      # Docker Desktop (Windows/macOS) bind mounts and SMB/NFS shares don't
+      # report file changes; poll instead. Not needed for a local Linux folder.
+      # WATCH_POLL: "true"
+    volumes:
+      # The folder the scanner saves into. The container user (uid 10001)
+      # must be able to write here to move files to done/ and failed/:
+      #   sudo chown -R 10001 ./scans    (or set `user:` below to its owner)
+      - ./scans:/scans
+      - client-data:/data
+    # user: "1000:1000"
+
+  worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: worker
+    restart: unless-stopped
+    environment:
+      <<: *manager
+    volumes:
+      - worker-data:/data
+
+volumes:
+  client-data:
+  worker-data:
