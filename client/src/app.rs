@@ -88,7 +88,13 @@ impl App {
             let entry = jobs.entries[&key].clone();
             let state = match entry.task_id {
                 None => None,
-                Some(id) => Some(ingest::task_state(&mut *self.queue.lock().await, id).await?),
+                Some(id) => {
+                    let (state, latest) =
+                        ingest::task_state(&mut *self.queue.lock().await, id).await?;
+                    // remember the newest step's task, so the next check starts there
+                    jobs.entries.get_mut(&key).expect("present").task_id = Some(latest);
+                    Some(state)
+                }
             };
             let action = decide(&entry, state, now, &self.policy);
             tracing::debug!(name = %entry.name, ?state, ?action, "Checked job");

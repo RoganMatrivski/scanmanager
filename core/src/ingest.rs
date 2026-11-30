@@ -47,40 +47,66 @@ pub async fn enqueue(queue: &mut Queue, job: &IngestJob, task_id: Ulid) -> eyre:
     Ok(())
 }
 
-/// Where a task stands, as far as it matters to a client.
+/// Where a workflow stands, as far as it matters to a client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskState {
-    /// Waiting, running or between retries.
+    /// A step is waiting, running or between retries.
     Active,
-    /// Finished.
+    /// The last step finished.
     Done,
-    /// Gave up (out of retries) or killed.
+    /// A step gave up (out of retries) or was killed.
     Dead,
-    /// No record of it (never enqueued, or cleaned up).
+    /// No record of the first task (never enqueued, or cleaned up).
     Unknown,
 }
 
-/// Looks the task up in apalis-redis' own keys: `<queue>:dead` (set of dead
-/// task IDs) and `<queue>:meta:<id>` (hash with a `status` field). Needs only
-/// read access to those two keys (see docs/redis.md).
-pub async fn task_state(queue: &mut Queue, task_id: Ulid) -> eyre::Result<TaskState> {
+/// Follows a workflow from `task_id` and returns its state plus the ID of
+/// the newest task in it (store that and pass it next time).
+///
+/// apalis-workflow runs every step as its own task: when a step finishes,
+/// its task is `Done` and its `result` names the task of the next step
+/// (`{"Ok":{"Next":{"next_task_id":...}}}`). Reads only apalis-redis' own
+/// keys, `<queue>:dead` and `<queue>:meta:<id>` (see docs/redis.md).
+pub async fn task_state(queue: &mut Queue, task_id: Ulid) -> eyre::Result<(TaskState, Ulid)> {
     let mut conn = queue.get_connection().clone();
-    let config = queue.get_config();
-    let id = task_id.to_string();
+    let config = queue.get_config().clone();
+    let mut id = task_id;
 
-    let dead: bool = conn.sismember(config.dead_jobs_set(), &id).await?;
-    if dead {
-        return Ok(TaskState::Dead);
+    // a workflow has a handful of steps; the bound only guards against loops
+    for _ in 0..64 {
+        let key = id.to_string();
+        let dead: bool = conn.sismember(config.dead_jobs_set(), &key).await?;
+        if dead {
+            return Ok((TaskState::Dead, id));
+        }
+        let meta = format!("{}:{key}", config.job_meta_hash());
+        let status: Option<String> = conn.hget(&meta, "status").await?;
+        let state = match status.as_deref() {
+            // a next step that isn't written yet still counts as running
+            None if id != task_id => TaskState::Active,
+            None => TaskState::Unknown,
+            Some("Done") => {
+                let result: Option<String> = conn.hget(&meta, "result").await?;
+                match result.as_deref().and_then(next_task_id) {
+                    Some(next) => {
+                        id = next;
+                        continue;
+                    }
+                    None => TaskState::Done,
+                }
+            }
+            Some("Killed") => TaskState::Dead,
+            Some(_) => TaskState::Active,
+        };
+        return Ok((state, id));
     }
-    let status: Option<String> = conn
-        .hget(format!("{}:{id}", config.job_meta_hash()), "status")
-        .await?;
-    Ok(match status.as_deref() {
-        None => TaskState::Unknown,
-        Some("Done") => TaskState::Done,
-        Some("Killed") => TaskState::Dead,
-        Some(_) => TaskState::Active,
-    })
+    eyre::bail!("workflow from task {task_id} has too many steps")
+}
+
+/// The next step's task ID from a finished task's `result`, if there is one.
+fn next_task_id(result: &str) -> Option<Ulid> {
+    let value: serde_json::Value = serde_json::from_str(result).ok()?;
+    value["Ok"]["Next"]["next_task_id"].as_str()?.parse().ok()
 }
 
 /// ALPN of the release protocol. The worker opens a bi-stream, sends the
@@ -92,6 +118,15 @@ pub const RELEASE_OK: u8 = 1;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_next_step_from_a_result() {
+        let next = Ulid::generate();
+        let result = format!(r#"{{"Ok":{{"Next":{{"next_task_id":"{next}","result":{{"name":"a"}}}}}}}}"#);
+        assert_eq!(next_task_id(&result), Some(next));
+        assert_eq!(next_task_id(r#"{"Ok":{"Complete":{}}}"#), None);
+        assert_eq!(next_task_id("not json"), None);
+    }
 
     #[test]
     fn job_json_is_stable() {
