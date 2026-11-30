@@ -35,21 +35,16 @@ async fn main() -> Result<(), Report> {
     )
     .await?;
     statics::init(&config)?;
+    statics::init_endpoint(&machine::load_key(&state_dir)?).await?;
 
-    let mut storage = workflows::connect(config.require("REDIS_URL")?).await?;
+    let queue = scanmanager_core::ingest::connect(config.require("REDIS_URL")?).await?;
 
     match args.command {
         Command::Id => unreachable!("handled above"),
         Command::Work { name } => {
             let name = name.unwrap_or_else(default_worker_name);
             tracing::info!(%name, queue = scanmanager_core::QUEUE, "Starting worker");
-            workflows::run_worker(storage, name).await?;
-        }
-        Command::Enqueue { paths } => {
-            for path in &paths {
-                let file = workflows::enqueue_file(&mut storage, path).await?;
-                println!("queued {} ({})", file.name, file.file_key);
-            }
+            workflows::run_worker(queue, name).await?;
         }
     }
 

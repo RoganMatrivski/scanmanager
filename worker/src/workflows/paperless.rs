@@ -19,6 +19,9 @@ pub fn marker_key(file: &FileData) -> String {
 /// Uploads the working file to Paperless (filename = original name) and waits
 /// for consumption. Skipped with a warning when `PAPERLESS_URL` is unset.
 pub async fn paperless(file: FileData) -> Result<FileData, BoxDynError> {
+    if file.already_done {
+        return Ok(file);
+    }
     let Some(settings) = crate::statics::paperless() else {
         warn!(name = %file.name, "PAPERLESS_URL is not set, skipping Paperless upload");
         return Ok(file);

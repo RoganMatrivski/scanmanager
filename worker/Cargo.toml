@@ -14,6 +14,8 @@ scanmanager-imgproc = { path = "../imgproc" }
 apalis = "1.0.0"
 apalis-redis = "1.0.0"
 apalis-workflow = "1.0.0"
+iroh = "1"
+iroh-blobs = "0.103"
 clap = { version = "^4.6", features = ["derive", "env"] }
 color-eyre = { version = "0.6", features = ["capture-spantrace"] }
 dotenvy = "0.15.7"

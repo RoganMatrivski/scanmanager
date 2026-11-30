@@ -26,6 +26,21 @@ pub struct Paperless {
 }
 
 static STATICS: OnceLock<Statics> = OnceLock::new();
+static ENDPOINT: OnceLock<iroh::Endpoint> = OnceLock::new();
+
+/// The worker's iroh endpoint (its machine key), for talking to clients.
+pub async fn init_endpoint(key: &scanmanager_core::identity::NodeKey) -> eyre::Result<()> {
+    let endpoint = scanmanager_core::net::endpoint(key, vec![]).await?;
+    ENDPOINT
+        .set(endpoint)
+        .map_err(|_| eyre::eyre!("statics::init_endpoint called twice"))
+}
+
+pub fn endpoint() -> &'static iroh::Endpoint {
+    ENDPOINT
+        .get()
+        .expect("statics::init_endpoint must run before any workflow step")
+}
 
 fn statics() -> &'static Statics {
     STATICS

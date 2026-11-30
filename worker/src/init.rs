@@ -39,11 +39,6 @@ pub enum Command {
         #[arg(long)]
         name: Option<String>,
     },
-    /// Upload local files and queue a workflow for each (dev stand-in for the client)
-    Enqueue {
-        #[arg(required = true)]
-        paths: Vec<std::path::PathBuf>,
-    },
 }
 
 const VERBOSE_LEVELS: &[&str] = &["info", "debug", "trace"];

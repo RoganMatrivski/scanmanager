@@ -11,6 +11,9 @@ use crate::workflows::FileData;
 /// Archive copy goes to `ARCHIVE_STORAGE` as `<original stem>.<ext>`, and the
 /// OCR copy becomes the new working file (`name` = `<original stem>.webp`).
 pub async fn prepare(file: FileData) -> Result<FileData, BoxDynError> {
+    if file.already_done {
+        return Ok(file);
+    }
     let bytes = file.read().await?;
 
     let images = tokio::task::spawn_blocking(move || -> eyre::Result<imgproc::Images> {
@@ -25,7 +28,8 @@ pub async fn prepare(file: FileData) -> Result<FileData, BoxDynError> {
     tracing::info!(name = %file.name, %archive_key, "Archived");
 
     let ocr_name = file.name_with_ext(&images.ocr_ext);
-    let ocr = FileData::upload(images.ocr, &ocr_name).await?;
+    let mut ocr = FileData::upload(images.ocr, &ocr_name).await?;
+    ocr.source = file.source.clone();
     file.delete().await?;
 
     Ok(ocr)

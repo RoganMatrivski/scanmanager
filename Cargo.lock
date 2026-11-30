@@ -5684,6 +5684,8 @@ dependencies = [
  "dotenvy",
  "eyre",
  "image",
+ "iroh",
+ "iroh-blobs",
  "mimalloc",
  "opendal",
  "reqwest",

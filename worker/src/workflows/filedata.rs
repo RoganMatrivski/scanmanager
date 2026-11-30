@@ -19,6 +19,20 @@ use uuid::Uuid;
 pub struct FileData {
     pub file_key: String,
     pub name: String,
+    /// The client the scan came from, so `release` can tell it to let go.
+    #[serde(default)]
+    pub source: Option<Source>,
+    /// Set by `fetch` when this file was processed before and only the
+    /// release is left; `prepare` and `paperless` then skip it.
+    #[serde(default)]
+    pub already_done: bool,
+}
+
+/// Where a scan came from: client machine ID and file hash (both hex).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Source {
+    pub client: String,
+    pub hash: String,
 }
 
 impl FileData {
@@ -88,7 +102,12 @@ impl FileData {
             .await
             .wrap_err("Failed to upload file to storage")?;
 
-        Ok(Self { file_key, name })
+        Ok(Self {
+            file_key,
+            name,
+            source: None,
+            already_done: false,
+        })
     }
 
     pub async fn read(&self) -> eyre::Result<Vec<u8>> {
