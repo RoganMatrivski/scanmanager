@@ -4,7 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+apalis-core = "1.0"
 apalis-redis = "1.0"
+ulid = "3"
 # Same redis crate apalis-redis uses; only here to turn on TLS (rediss://),
 # which clients need when Redis is reachable from outside.
 redis = { version = "1.8", default-features = false, features = ["tokio-rustls-comp"] }
@@ -19,6 +21,9 @@ dirs = "6"
 hex = "0.4"
 sha2 = "0.10"
 tracing = "0.1"
+
+# iroh (client <-> worker transfers)
+iroh = "1"
 
 # Progenitor dependencies
 futures = "0.3"

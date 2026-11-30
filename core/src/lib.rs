@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 pub mod identity;
+pub mod ingest;
 pub mod machine;
+pub mod net;
 pub mod manager;
 
 pub use manager::Config;
