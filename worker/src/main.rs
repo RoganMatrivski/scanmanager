@@ -1,6 +1,7 @@
 use color_eyre::Report;
 
 mod init;
+mod settings;
 mod statics;
 mod storage;
 mod workflows;
@@ -16,12 +17,25 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[tokio::main]
 async fn main() -> Result<(), Report> {
     let args = init::initialize()?;
+    let state_dir = args.state_dir.clone().unwrap_or_else(settings::default_state_dir);
 
-    let redis_url = std::env::var("REDIS_URL")
-        .map_err(|_| eyre::eyre!("REDIS_URL is not set"))?;
-    let mut storage = workflows::connect(&redis_url).await?;
+    if let Command::Id = args.command {
+        println!("{}", settings::load_key(&state_dir)?.id());
+        return Ok(());
+    }
+
+    let config = settings::load(
+        args.manager_url.as_deref(),
+        args.manager_token.clone(),
+        &state_dir,
+    )
+    .await?;
+    statics::init(&config)?;
+
+    let mut storage = workflows::connect(config.require("REDIS_URL")?).await?;
 
     match args.command {
+        Command::Id => unreachable!("handled above"),
         Command::Work { name } => {
             let name = name.unwrap_or_else(default_worker_name);
             tracing::info!(%name, queue = scanmanager_core::QUEUE, "Starting worker");

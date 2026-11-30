@@ -9,12 +9,30 @@ pub struct Args {
     #[arg(short, long, global = true, action = clap::ArgAction::Count)]
     pub verbose: u8,
 
+    /// Manager to fetch settings from. Without it, settings are read from the
+    /// environment / `.env` (development only).
+    #[arg(long, global = true, env = "MANAGER_URL")]
+    pub manager_url: Option<String>,
+
+    /// Per-machine token from the manager, for machines that don't sign
+    /// requests with their key.
+    #[arg(long, global = true, env = "MANAGER_TOKEN", hide_env_values = true)]
+    pub manager_token: Option<String>,
+
+    /// Where the machine key and the last fetched settings are kept
+    /// [default: <local data dir>/scanmanager/worker]
+    #[arg(long, global = true, env = "SCANMANAGER_STATE_DIR")]
+    pub state_dir: Option<std::path::PathBuf>,
+
     #[command(subcommand)]
     pub command: Command,
 }
 
 #[derive(clap::Subcommand)]
 pub enum Command {
+    /// Print this machine's ID (creating its key on first use), to register
+    /// it with the manager: `PUT /nodes/<id> {"role":"worker"}`
+    Id,
     /// Run a worker that processes jobs from the shared queue
     Work {
         /// Worker name (defaults to `scanmanager-worker-<host>-<random>`)
