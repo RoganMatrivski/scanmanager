@@ -7,6 +7,7 @@ import {
 	ConfigKey,
 	ErrorSchema,
 	OkSchema,
+	PutConfigBody,
 	ResolvedConfigSchema,
 	Scope,
 } from "../schemas";
@@ -37,12 +38,28 @@ export class GetMyConfig extends OpenAPIRoute {
 		const me = await authenticateNode(c);
 		const entries = await getStore(c).configFor(me);
 
+		const secrets = c.env as unknown as Record<string, unknown>;
 		const config: Record<string, string> = {};
-		for (const e of entries) config[e.key] = e.value;
+		const missing = new Set<string>();
+		for (const e of entries) {
+			const value = e.secret === null ? e.value : secrets[e.secret];
+			if (typeof value === "string") {
+				config[e.key] = value;
+				missing.delete(e.key);
+			} else {
+				// A more specific scope pointing at an unset secret hides the
+				// broader value too, so the machine never silently gets the
+				// wrong one.
+				delete config[e.key];
+				missing.add(e.key);
+				console.warn(`setting ${e.scope}/${e.key}: secret ${e.secret} is not set`);
+			}
+		}
 
 		return c.json({
 			node: { id: me.id, role: me.role, name: me.name },
 			config,
+			missing: [...missing],
 		});
 	}
 }
@@ -72,10 +89,12 @@ export class PutConfig extends OpenAPIRoute {
 		operationId: "put_config",
 		tags: ["admin"],
 		summary: "Set a setting",
+		description:
+			"Give either `value` (stored in the manager) or `secret` (the name of a Cloudflare secret, read when a machine fetches its settings).",
 		security: admin,
 		request: {
 			params: z.object({ scope: Scope, key: ConfigKey }),
-			body: contentJson(z.object({ value: z.string() })),
+			body: contentJson(PutConfigBody),
 		},
 		responses: {
 			200: { description: "The stored setting", ...contentJson(ConfigEntrySchema) },
@@ -86,9 +105,11 @@ export class PutConfig extends OpenAPIRoute {
 	async handle(c: AppContext) {
 		await requireAdmin(c);
 		const { params, body } = await this.getValidatedData<typeof this.schema>();
-		return c.json(
-			await getStore(c).putConfig(params.scope, params.key, body.value),
-		);
+		const setting =
+			body.secret !== undefined
+				? { value: null, secret: body.secret }
+				: { value: body.value ?? "", secret: null };
+		return c.json(await getStore(c).putConfig(params.scope, params.key, setting));
 	}
 }
 

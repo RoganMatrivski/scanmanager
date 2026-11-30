@@ -2,6 +2,9 @@
 //
 //   node scripts/smoke.mjs [base url]      (default http://127.0.0.1:8787)
 //
+// Start the manager with `npx wrangler dev --var SMOKE_SECRET:smoke-value`
+// so the secret-reference check has a secret to read.
+//
 // Reads ADMIN_TOKEN from the environment or from .dev.vars. Creates machines
 // and settings whose names start with "smoke-" and removes them at the end.
 // Do not point it at production.
@@ -148,6 +151,28 @@ await check("unregistered signer is rejected", async () => {
 		},
 	});
 	assert.equal(r.status, 401);
+});
+
+await check("settings can point at Cloudflare secrets", async () => {
+	const put = (key, body) =>
+		call("PUT", `/config/${signerId}/${key}`, { headers: admin, body });
+	assert.equal((await put("smoke-a", { secret: "ADMIN_TOKEN" })).status, 400);
+	assert.equal((await put("smoke-a", { value: "x", secret: "SMOKE_SECRET" })).status, 400);
+	assert.equal((await put("smoke-a", {})).status, 400);
+
+	let r = await put("smoke-secret", { secret: "SMOKE_SECRET" });
+	assert.equal(r.status, 200, JSON.stringify(r.json));
+	assert.equal(r.json.value, null);
+	assert.equal(r.json.secret, "SMOKE_SECRET");
+	// an unset secret on the machine scope hides the role-scope value
+	r = await put("smoke-override", { secret: "SMOKE_UNSET" });
+	assert.equal(r.status, 200, JSON.stringify(r.json));
+
+	const me = await call("GET", "/config", { headers: signedHeaders("GET", "/config") });
+	assert.equal(me.status, 200, JSON.stringify(me.json));
+	assert.equal(me.json.config["smoke-secret"], "smoke-value", "start wrangler dev with --var SMOKE_SECRET:smoke-value");
+	assert.equal(me.json.config["smoke-override"], undefined);
+	assert.deepEqual(me.json.missing, ["smoke-override"]);
 });
 
 await check("token fallback", async () => {

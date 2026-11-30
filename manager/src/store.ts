@@ -15,10 +15,15 @@ export interface NodeRecord {
 	lastSeen: number | null;
 }
 
+/**
+ * A setting holds either a literal `value` or the name of a Cloudflare secret
+ * (`secret`), which is looked up only when a machine fetches its settings.
+ */
 export interface ConfigEntry {
 	scope: string;
 	key: string;
-	value: string;
+	value: string | null;
+	secret: string | null;
 	updatedAt: number;
 }
 
@@ -36,7 +41,8 @@ type NodeRow = {
 type ConfigRow = {
 	scope: string;
 	key: string;
-	value: string;
+	value: string | null;
+	secret: string | null;
 	updated_at: number;
 };
 
@@ -53,6 +59,7 @@ const toEntry = (r: ConfigRow): ConfigEntry => ({
 	scope: r.scope,
 	key: r.key,
 	value: r.value,
+	secret: r.secret,
 	updatedAt: r.updated_at,
 });
 
@@ -82,7 +89,8 @@ export class ConfigStore extends DurableObject<Cloudflare.Env> {
 			CREATE TABLE IF NOT EXISTS config (
 				scope TEXT NOT NULL,
 				key TEXT NOT NULL,
-				value TEXT NOT NULL,
+				value TEXT,
+				secret TEXT,
 				updated_at INTEGER NOT NULL,
 				PRIMARY KEY (scope, key)
 			)
@@ -141,18 +149,24 @@ export class ConfigStore extends DurableObject<Cloudflare.Env> {
 
 	// --- config ---
 
-	putConfig(scope: string, key: string, value: string): ConfigEntry {
+	putConfig(
+		scope: string,
+		key: string,
+		setting: { value: string; secret: null } | { value: null; secret: string },
+	): ConfigEntry {
 		const updatedAt = now();
 		this.sql.exec(
-			`INSERT INTO config (scope, key, value, updated_at) VALUES (?, ?, ?, ?)
+			`INSERT INTO config (scope, key, value, secret, updated_at) VALUES (?, ?, ?, ?, ?)
 			 ON CONFLICT (scope, key) DO UPDATE SET
-				value = excluded.value, updated_at = excluded.updated_at`,
+				value = excluded.value, secret = excluded.secret,
+				updated_at = excluded.updated_at`,
 			scope,
 			key,
-			value,
+			setting.value,
+			setting.secret,
 			updatedAt,
 		);
-		return { scope, key, value, updatedAt };
+		return { scope, key, ...setting, updatedAt };
 	}
 
 	deleteConfig(scope: string, key: string): boolean {

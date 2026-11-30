@@ -42,14 +42,41 @@ export const NodeSchema = z
 	})
 	.openapi("Node");
 
+export const SecretName = z
+	.string()
+	.regex(/^[A-Z][A-Z0-9_]{0,127}$/)
+	.refine((name) => name !== "ADMIN_TOKEN", {
+		message: "ADMIN_TOKEN cannot be handed out",
+	})
+	.openapi({
+		description:
+			"Name of a Cloudflare secret (`wrangler secret put <NAME>`, or `.dev.vars` locally)",
+	});
+
 export const ConfigEntrySchema = z
 	.object({
 		scope: z.string(),
 		key: z.string(),
-		value: z.string(),
+		value: z.string().nullable().openapi({
+			description: "Literal value, or null when the setting points at a secret",
+		}),
+		secret: z.string().nullable().openapi({
+			description:
+				"Cloudflare secret the value is read from when a machine fetches its settings",
+		}),
 		updatedAt: z.number().int(),
 	})
 	.openapi("ConfigEntry");
+
+export const PutConfigBody = z
+	.object({
+		value: z.string().optional().openapi({ description: "Literal value" }),
+		secret: SecretName.optional(),
+	})
+	.refine((b) => (b.value === undefined) !== (b.secret === undefined), {
+		message: "set exactly one of value or secret",
+	})
+	.openapi("PutConfig");
 
 export const ResolvedConfigSchema = z
 	.object({
@@ -59,6 +86,10 @@ export const ResolvedConfigSchema = z
 			name: z.string().nullable(),
 		}),
 		config: z.record(z.string(), z.string()),
+		missing: z.array(z.string()).openapi({
+			description:
+				"Settings that point at a Cloudflare secret which is not set. They are left out of `config`.",
+		}),
 	})
 	.openapi("ResolvedConfig");
 
