@@ -1,6 +1,6 @@
 # ScanManager TODO
 
-_Last updated: 2026-11-30 (Phases 0–6 done)_
+_Last updated: 2026-11-30 (Phases 0–7 done)_
 
 ## How it fits together
 
@@ -30,7 +30,7 @@ Each job goes through these steps:
 4. **release**: tell the client it can delete its copy
 5. **finish**: clean up temporary files
 
-Today the pipeline is `prepare → paperless → finish`. `fetch` and `release` come with Phase 7.
+The pipeline is `fetch → prepare → paperless → release → finish` (release runs after Paperless, once everything is stored).
 
 ---
 
@@ -48,7 +48,7 @@ Today the pipeline is `prepare → paperless → finish`. `fetch` and `release` 
 
 - [x] The duplicate `FileData` in `core` is deleted. The worker's copy is now the only one.
 - [x] **The queue has a fixed name** (`core::QUEUE`, used through `core::redis_config()`), so the Rust type's path no longer matters.
-- [ ] Add an `IngestJob` type to `core`: the job ticket (which client has the file, its hash, name, size, file type). Moved to Phase 7.
+- [x] `core::ingest::IngestJob` is the job ticket (which client has the file, its hash, name, size). Done in Phase 7.
 
 ## Phase 2: Real storage (S3/R2) ✅
 
@@ -78,8 +78,8 @@ The pipeline is now `prepare → paperless → finish`.
 - [x] If a worker crashes mid-job, the job goes back on the queue after about 30 seconds (heartbeat every 10s, 3 missed). Tested: killed one worker, the other finished all 7 jobs.
 - [x] Every step is safe to run twice (fixed archive/OCR names, Paperless marker, deletes that don't fail if the file is already gone).
 - [x] Each worker gets a unique name (`scanmanager-worker-<host>-<random>`, or `--name`).
-- [x] `worker work` and `worker enqueue <paths>` commands replace the hard-coded test in `worker/src/main.rs`.
-- [ ] Give each worker its own identity (iroh key) and register it with the manager. Moved to Phases 5 and 7.
+- [x] `worker work` and `worker enqueue <paths>` (removed in Phase 7; the client queues files now) commands replace the hard-coded test in `worker/src/main.rs`.
+- [x] Each worker has its own key (Phase 6), which is also its iroh identity (Phase 7), and is registered with the manager.
 
 ## Phase 5: Turn the manager into a proper settings server ✅
 
@@ -101,14 +101,18 @@ The pipeline is now `prepare → paperless → finish`.
 - [x] The worker takes its settings from the manager when `MANAGER_URL` is set, and from the environment / `.env` otherwise (development). Storage and Paperless are set up once at startup, so a bad setting fails immediately. The Paperless wait is now `PAPERLESS_TIMEOUT_SECS`.
 - [ ] Re-fetch settings while running (today: at startup only, so a change needs a restart).
 
-## Phase 7: Getting files from the client (iroh)
+## Phase 7: Getting files from the client (iroh) ✅
 
-- [ ] Build the client program. When it sees a new scan, it adds the file to its local iroh store, gets the file's hash, and puts a job ticket on the queue.
-- [ ] The client marks each waiting file as "keep" so it isn't cleaned up before a worker has fetched it.
-- [ ] Add a small "you can delete it now" message that workers send to the client. The client then drops the "keep" mark and the file is cleaned up.
-- [ ] Worker `fetch` step: connect to the client and download the file by its hash. If the client is offline, retry with increasing waits, and give up after a limit.
-- [ ] Worker `release` step: send "you can delete it". It must run **only after the file is safely stored**, and must be retryable and harmless if repeated.
-- [ ] Don't process the same file twice. Either use the hash as the job ID, or have `fetch` skip hashes it has already seen.
+- [x] The client program (`client/`, Rust): watches a folder with `notify` (`--poll` for Docker Desktop / SMB / NFS mounts), waits until a file stops changing, copies it into its iroh-blobs store, and queues a job ticket. One file = one job; images only. See `client/README.md`.
+- [x] Each waiting file has a "keep" tag in the blob store (`pending/<file name>`) so it isn't cleaned up before a worker has it.
+- [x] Release message over iroh (`scanmanager/release/1`): the client drops the tag (the stored copy is garbage-collected) and moves the original to `done/`.
+- [x] Worker `fetch` step downloads the file by hash. apalis-redis only retries 25 times within ~10 minutes, so retrying "with increasing waits" is done by the client: it follows its jobs and queues a dead one again after 5 min, doubling up to 6 h, and moves the file to `failed/` after 5 dead jobs.
+- [x] Worker `release` step runs after Paperless, is retried by apalis and harmless if repeated.
+- [x] The same file isn't processed twice: the client queues each hash once at a time, and `fetch` skips hashes the worker has already stored (`ingest/<hash>.done` marker), so a lost release never means a second archive or Paperless upload.
+- [x] Docker: `docker/Dockerfile` (targets `client` and `worker`) and `docker/compose.example.yml`. Tested on Docker Desktop.
+- [x] The client's Redis login can check its own jobs (two read-only selectors added in `docs/redis.md`).
+- [ ] Run a client and workers on separate real machines (only tested on one PC so far).
+- [ ] Clean up `ingest/*.done` markers: they live in the temp storage, so the planned 7-day bucket rule removes them.
 
 ---
 

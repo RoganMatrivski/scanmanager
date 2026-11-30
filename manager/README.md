@@ -109,7 +109,12 @@ Clients should get a Redis login that can only add jobs; see
 
 ## On the machines
 
-A worker needs only the manager URL:
+Workers and clients need only the manager URL. The client works the same way
+(`scanmanager-client id`, registered with role `client`); see
+[`client/README.md`](../client/README.md). For Docker, see
+[`docker/compose.example.yml`](../docker/compose.example.yml).
+
+A worker:
 
 ```sh
 scanmanager-worker id                          # 1. print the ID, register it (above)
