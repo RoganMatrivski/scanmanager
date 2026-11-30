@@ -1,6 +1,6 @@
 # ScanManager TODO
 
-_Last updated: 2026-11-30 (Phases 0–4 done)_
+_Last updated: 2026-11-30 (Phases 0–5 done)_
 
 ## How it fits together
 
@@ -81,19 +81,21 @@ The pipeline is now `prepare → paperless → finish`.
 - [x] `worker work` and `worker enqueue <paths>` commands replace the hard-coded test in `worker/src/main.rs`.
 - [ ] Give each worker its own identity (iroh key) and register it with the manager. Moved to Phases 5 and 7.
 
-## Phase 5: Turn the manager into a proper settings server
+## Phase 5: Turn the manager into a proper settings server ✅
 
-- [ ] Replace the generic `POST /handler` (which stores things under random IDs) with named settings: `PUT /config/:scope/:key`, where scope is `worker`, `client`, or a specific machine.
-- [ ] `GET /config` returns all the settings that apply to whoever is asking.
-- [ ] **Add authentication (must have).** Without it, anyone who knows the URL can read the Redis, S3 and Paperless passwords. Plan: each machine signs its requests with its iroh key, and the manager keeps a list of allowed machines and their roles. Fallback: a per-machine token.
-- [ ] Store secrets in Cloudflare secrets, or in the manager's own storage.
-- [ ] Give clients a limited Redis login that can only touch the job queue. Use TLS if Redis is reachable from outside.
-- [ ] Regenerate `manager/openapi.json` and the Rust client in `core` from it.
-- [ ] Commit the manager changes that are still uncommitted (wrangler config switch, chanfana, storage).
+- [x] `POST /handler` is replaced by named settings: `PUT /config/:scope/:key`, where scope is `global`, `worker`, `client`, or a machine ID. Machines are registered with a role through `/nodes`.
+- [x] `GET /config` returns the settings for whoever is asking: `global`, then their role, then the machine itself (more specific wins).
+- [x] **Authentication.** Machines sign requests with their iroh (ed25519) key; their ID is the hex public key. Fallback: a per-machine token (only its hash is stored). Admin calls use the `ADMIN_TOKEN` secret. The signing format is in `manager/README.md`.
+- [x] Secrets: a setting can point at a Cloudflare secret (`{"secret": "NAME"}`) instead of holding the value. It is read only when a machine fetches its settings.
+- [x] Limited Redis login for clients: an enqueue-only ACL in `docs/redis.md`, tested on Redis 7 (enqueue works, everything else is refused, also through Lua). `rediss://` (TLS) now works in `core`.
+- [x] `manager/openapi.json` and the Rust client in `core` are regenerated (the spec is now forced to OpenAPI 3.0, which progenitor needs).
+- [x] The manager changes from before (wrangler config, chanfana, storage) were already in the baseline commit.
+- [ ] Create the client and worker logins on the real Redis and turn on TLS (do by hand, see `docs/redis.md`).
+- [ ] Set `ADMIN_TOKEN` and the Redis secrets with `wrangler secret put`, then deploy (do by hand).
 
 ## Phase 6: Load settings from the manager (Rust side)
 
-- [ ] Add `core::Config::fetch(manager_url)` to download settings using the signed requests from Phase 5.
+- [ ] Add `core::Config::fetch(manager_url)` to download settings using the signed requests from Phase 5 (sign with the iroh key; format in `manager/README.md`, Node version in `manager/scripts/smoke.mjs`).
 - [ ] Save the last working settings to disk, so a machine keeps working if the manager is down.
 - [ ] Have the worker use these settings instead of `.env` and hard-coded values.
 
