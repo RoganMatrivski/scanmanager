@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+pub mod identity;
+
 progenitor::generate_api!(spec = "../manager/openapi.json", interface = Builder);
 
 /// Name of the apalis queue shared by every client and worker.
