@@ -71,13 +71,94 @@ export async function generateNodeToken(id: string) {
 	return { token, hash: await sha256Hex(token) };
 }
 
+/** How far a signed request's timestamp may be from the manager's clock. */
+export const SIGNATURE_WINDOW_SECS = 300;
+
+const fromHex = (hex: string) =>
+	new Uint8Array(hex.match(/../g)?.map((b) => Number.parseInt(b, 16)) ?? []);
+
+/**
+ * The bytes a machine signs (UTF-8), one field per line:
+ *
+ * ```text
+ * scanmanager-v1
+ * <METHOD>
+ * <path and query, e.g. /config>
+ * <X-Timestamp>
+ * <hex SHA-256 of the request body (of empty input when there is none)>
+ * ```
+ */
+export const signingString = (
+	method: string,
+	pathAndQuery: string,
+	timestamp: string,
+	bodySha256Hex: string,
+) =>
+	`scanmanager-v1\n${method.toUpperCase()}\n${pathAndQuery}\n${timestamp}\n${bodySha256Hex}`;
+
+async function verifySignedRequest(c: AppContext, id: string): Promise<void> {
+	const timestamp = c.req.header("X-Timestamp") ?? "";
+	const signature = c.req.header("X-Signature") ?? "";
+
+	if (!/^[0-9a-f]{64}$/.test(id)) {
+		throw unauthorized("X-Node-Id must be a hex ed25519 public key");
+	}
+	if (!/^[0-9a-f]{128}$/.test(signature)) {
+		throw unauthorized("X-Signature must be a hex ed25519 signature");
+	}
+	if (
+		!/^\d{1,12}$/.test(timestamp) ||
+		Math.abs(Date.now() / 1000 - Number(timestamp)) > SIGNATURE_WINDOW_SECS
+	) {
+		throw unauthorized(
+			`X-Timestamp must be unix seconds within ${SIGNATURE_WINDOW_SECS}s of now`,
+		);
+	}
+
+	const body = new Uint8Array(await c.req.raw.clone().arrayBuffer());
+	const url = new URL(c.req.url);
+	const message = signingString(
+		c.req.method,
+		url.pathname + url.search,
+		timestamp,
+		await sha256Hex(body),
+	);
+
+	const key = await crypto.subtle.importKey(
+		"raw",
+		fromHex(id),
+		{ name: "Ed25519" },
+		false,
+		["verify"],
+	);
+	const ok = await crypto.subtle.verify(
+		{ name: "Ed25519" },
+		key,
+		fromHex(signature),
+		encoder.encode(message),
+	);
+	if (!ok) throw unauthorized("bad signature");
+}
+
 /**
  * Node endpoints: identifies the calling machine and checks it is registered.
  *
- * - Token: `Authorization: Bearer <node id>.<secret>`.
+ * - Signed (preferred): `X-Node-Id` (hex iroh public key, which is also the
+ *   machine ID), `X-Timestamp` (unix seconds) and `X-Signature` (hex ed25519
+ *   signature over {@link signingString}).
+ * - Token (fallback): `Authorization: Bearer <node id>.<secret>`.
  */
 export async function authenticateNode(c: AppContext): Promise<NodeRecord> {
 	const store = getStore(c);
+
+	const signedId = c.req.header("X-Node-Id");
+	if (signedId !== undefined) {
+		await verifySignedRequest(c, signedId);
+		const node = await store.getNode(signedId);
+		if (!node) throw unauthorized("machine is not registered");
+		await store.touchNode(node.id);
+		return node;
+	}
 
 	const token = bearer(c);
 	if (!token) throw unauthorized("node credentials required");

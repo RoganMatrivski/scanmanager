@@ -12,7 +12,7 @@ import {
 } from "../schemas";
 
 const admin = [{ adminToken: [] }];
-const node = [{ nodeToken: [] }];
+const node: Record<string, string[]>[] = [{ nodeSignature: [] }, { nodeToken: [] }];
 
 const unauthorized = {
 	description: "Missing or invalid credentials",

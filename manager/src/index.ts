@@ -53,6 +53,13 @@ openapi.registry.registerComponent("securitySchemes", "nodeToken", {
 	scheme: "bearer",
 	description: "Per-machine token `<node id>.<secret>` from `POST /nodes/{id}/token`",
 });
+openapi.registry.registerComponent("securitySchemes", "nodeSignature", {
+	type: "apiKey",
+	in: "header",
+	name: "X-Signature",
+	description:
+		"Ed25519 signature by the machine's iroh key, sent with `X-Node-Id` (hex public key) and `X-Timestamp` (unix seconds). Signed bytes: `scanmanager-v1\\n<METHOD>\\n<path+query>\\n<timestamp>\\n<hex sha256(body)>`.",
+});
 
 // Machines
 openapi.get("/config", GetMyConfig);
