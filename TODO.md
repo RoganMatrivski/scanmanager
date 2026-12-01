@@ -70,11 +70,11 @@ The pipeline is now `prepare → paperless → finish`.
 - [x] The `paperless` step is hooked into the pipeline. If `PAPERLESS_URL` isn't set it skips with a warning. It waits for Paperless to finish by polling `/api/tasks/?task_id=`.
 - [x] A retry can't create duplicates: after uploading, the step saves a small `<key>.paperless` marker with the task ID and checks it first next time. (A checksum lookup doesn't work: Paperless 3+ accepts duplicates by default, and its checksum format changes between versions.)
 - [x] `finish` deletes the temporary file and the marker.
-- [ ] Test `paperless` against a real Paperless instance.
+- [x] Tested against Paperless-ngx 3.5.1 (`docker/compose.test.yml`, `docs/testing.md`): upload, resume after a crash without a duplicate, retry on 401/outage, fatal on a failed consumption.
 
 ## Phase 4: Running several workers safely ✅
 
-- [x] Each worker takes one job at a time. The default of 10 let one worker grab the whole backlog while the others sat idle (tested: 8/0 split before, 9/5 after).
+- [x] Each worker takes one job at a time. The default of 10 let one worker grab the whole backlog while the others sat idle (tested: 8/0 split before, 9/5 after). Batch size alone wasn't enough (one worker still ran 4 jobs at once in the Phase 7 tests); since then `worker work --concurrency` (default 1) limits it.
 - [x] If a worker crashes mid-job, the job goes back on the queue after about 30 seconds (heartbeat every 10s, 3 missed). Tested: killed one worker, the other finished all 7 jobs.
 - [x] Every step is safe to run twice (fixed archive/OCR names, Paperless marker, deletes that don't fail if the file is already gone).
 - [x] Each worker gets a unique name (`scanmanager-worker-<host>-<random>`, or `--name`).

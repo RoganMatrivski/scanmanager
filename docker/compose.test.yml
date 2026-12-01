@@ -1,0 +1,72 @@
+# Local test environment: everything a worker and client talk to, except the
+# manager (run `npx wrangler dev` in manager/). Test-only credentials; never
+# use these anywhere else. See docs/testing.md.
+#
+#   docker compose -f docker/compose.test.yml up -d
+#   docker compose -f docker/compose.test.yml down -v     # wipe everything
+#
+# Ports (localhost only):
+#   56379  Redis (the job queue)
+#   59000  S3 API (RustFS)
+#   58000  Paperless-ngx (admin / scanmanager-test)
+
+name: scanmanager-test
+
+services:
+  # The apalis queue shared by clients and workers.
+  redis:
+    image: redis:7.4-alpine
+    ports: ["127.0.0.1:56379:6379"]
+
+  # S3-compatible storage. MinIO no longer publishes images; RustFS speaks
+  # the same API. The bucket is versioned like Backblaze B2, so a delete
+  # leaves a hidden version behind.
+  s3:
+    image: rustfs/rustfs:1.0.7
+    environment:
+      RUSTFS_ACCESS_KEY: scanmanager-test
+      RUSTFS_SECRET_KEY: scanmanager-test-secret
+    ports: ["127.0.0.1:59000:9000"]
+    volumes: [s3-data:/data]
+
+  # Creates the `scans` bucket with versioning and the tmp/ lifecycle rule
+  # from docs/storage.md, then exits.
+  s3-setup:
+    image: amazon/aws-cli:2.22.35
+    depends_on: [s3]
+    environment:
+      AWS_ACCESS_KEY_ID: scanmanager-test
+      AWS_SECRET_ACCESS_KEY: scanmanager-test-secret
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        s3="aws --endpoint-url http://s3:9000 s3api"
+        until $$s3 list-buckets >/dev/null 2>&1; do sleep 1; done
+        $$s3 create-bucket --bucket scans 2>/dev/null || true
+        $$s3 put-bucket-versioning --bucket scans --versioning-configuration Status=Enabled
+        $$s3 put-bucket-lifecycle-configuration --bucket scans --lifecycle-configuration '{"Rules":[{"ID":"scanmanager-tmp","Status":"Enabled","Filter":{"Prefix":"tmp/"},"Expiration":{"Days":7},"NoncurrentVersionExpiration":{"NoncurrentDays":1}}]}'
+        echo "bucket scans ready"
+
+  paperless-redis:
+    image: redis:7.4-alpine
+
+  paperless:
+    image: ghcr.io/paperless-ngx/paperless-ngx:3.5.1
+    depends_on: [paperless-redis]
+    environment:
+      PAPERLESS_REDIS: redis://paperless-redis:6379
+      PAPERLESS_SECRET_KEY: scanmanager-test-not-secret
+      PAPERLESS_ADMIN_USER: admin
+      PAPERLESS_ADMIN_PASSWORD: scanmanager-test
+      PAPERLESS_URL: http://localhost:58000
+      PAPERLESS_ALLOWED_HOSTS: localhost,127.0.0.1
+      PAPERLESS_OCR_LANGUAGE: eng
+    ports: ["127.0.0.1:58000:8000"]
+    volumes: [paperless-data:/usr/src/paperless/data, paperless-media:/usr/src/paperless/media]
+
+volumes:
+  s3-data:
+  paperless-data:
+  paperless-media:
