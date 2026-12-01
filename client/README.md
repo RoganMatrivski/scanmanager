@@ -15,6 +15,9 @@ scanner ──► /scans/page.jpg
 
 ## Setup
 
+For the whole system (manager, Redis, storage, Paperless), see
+[`docs/setup.md`](../docs/setup.md).
+
 1. Print the machine ID and register it with the manager as a `client`:
 
    ```sh

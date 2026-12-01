@@ -64,6 +64,9 @@ nothing the attacker didn't already see.
 
 ## Setup
 
+The full production setup (Redis, Backblaze B2, Paperless, secrets,
+settings, machines) is in [`docs/setup.md`](../docs/setup.md).
+
 ```sh
 npm install
 cp .dev.vars.example .dev.vars          # local secrets for `npm run dev`
