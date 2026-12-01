@@ -74,6 +74,17 @@ pub fn lock_state_dir(state_dir: &Path, role: Role) -> eyre::Result<std::fs::Fil
     }
 }
 
+/// Selects rustls' crypto backend. Call first thing in `main`.
+///
+/// Two backends end up compiled in (`ring` through iroh, `aws-lc-rs` through
+/// reqwest), and rustls then panics on the first TLS connection that relies on
+/// the process default, e.g. Redis over `rediss://`. `ring` is the one iroh is
+/// built for.
+pub fn install_crypto_provider() {
+    // Err only means a provider is already installed, which is fine.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 pub fn load_key(state_dir: &Path) -> eyre::Result<NodeKey> {
     NodeKey::load_or_create(&state_dir.join(KEY_FILE))
 }

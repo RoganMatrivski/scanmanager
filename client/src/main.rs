@@ -105,6 +105,7 @@ fn init_logging(verbose: u8) {
 
 #[tokio::main]
 async fn main() -> Result<(), Report> {
+    machine::install_crypto_provider();
     color_eyre::install()?;
     dotenvy::dotenv().ok();
     let args = Args::parse();

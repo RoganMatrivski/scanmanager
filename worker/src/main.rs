@@ -16,6 +16,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[tokio::main]
 async fn main() -> Result<(), Report> {
+    machine::install_crypto_provider();
     let args = init::initialize()?;
     let state_dir = args
         .state_dir

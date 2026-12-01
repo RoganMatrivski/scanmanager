@@ -25,6 +25,10 @@ tracing = "0.1"
 # iroh (client <-> worker transfers)
 iroh = "1"
 
+# iroh turns on rustls' `ring` backend and reqwest its `aws-lc-rs` one; with
+# both compiled in, rustls can't pick by itself (see install_crypto_provider).
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+
 # Progenitor dependencies
 futures = "0.3"
 regress = "0.10"
