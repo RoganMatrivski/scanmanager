@@ -16,11 +16,11 @@ There are three kinds of programs:
                  │   everything else.                            │
                  └──────▲───────────────────────────▲────────────┘
                         │                           │
-   client ── job ticket ──► Redis queue ──► worker(s) ──► S3/R2 + Paperless
+   client ── job ticket ──► Redis queue ──► worker(s) ──► S3 storage + Paperless
   (has the files) ◄──── iroh: "send me the file" / "you can delete it" ────
 ```
 
-Files are kept in shared storage (S3/R2 in production, a local folder while developing). It has to be shared because one step of a job might run on worker A and the next step on worker B.
+Files are kept in shared storage (S3-compatible in production, e.g. Backblaze B2; a local folder while developing; see `docs/storage.md`). It has to be shared because one step of a job might run on worker A and the next step on worker B.
 
 Each job goes through these steps:
 
@@ -50,14 +50,14 @@ The pipeline is `fetch → prepare → paperless → release → finish` (releas
 - [x] **The queue has a fixed name** (`core::QUEUE`, used through `core::redis_config()`), so the Rust type's path no longer matters.
 - [x] `core::ingest::IngestJob` is the job ticket (which client has the file, its hash, name, size). Done in Phase 7.
 
-## Phase 2: Real storage (S3/R2) ✅
+## Phase 2: Real storage (S3-compatible) ✅
 
 - [x] S3, GCS, Azure and B2 support turned on in `worker/Cargo.toml` (plus local folder and in-memory).
 - [x] `Storage::from_env_prefixed(prefix)` in `storage.rs` reads `<PREFIX>_URI` and `<PREFIX>_OPT_*` settings.
 - [x] `statics.rs` builds `APP_STORAGE` and `ARCHIVE_STORAGE` from those settings and retries automatically on failure.
 - [x] `worker/.env.example` shows the local-dev defaults.
-- [ ] Test against a real S3/R2 bucket.
-- [ ] Have the bucket auto-delete temp files after about 7 days, in case cleanup ever fails (bucket setting, do by hand).
+- [ ] Test against a real Backblaze B2 bucket.
+- [ ] Add the `tmp/` lifecycle rule to the bucket (do by hand, see `docs/storage.md`). On Backblaze B2 this is required, not just a safety net: deletes only hide files, so without it `tmp/` keeps every temp file ever written.
 
 ## Phase 3: Make the pipeline actually correct ✅
 

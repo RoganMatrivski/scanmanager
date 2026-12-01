@@ -4,7 +4,8 @@
 //!
 //! ```text
 //! s3://bucket/root?region=us-east-1
-//! s3://bucket?endpoint=http://localhost:9000&region=auto      (MinIO, R2, ...)
+//! s3://bucket?endpoint=http://localhost:9000&region=us-east-1 (MinIO)
+//! s3://bucket/tmp?endpoint=https://s3.us-west-004.backblazeb2.com&region=us-west-004 (Backblaze B2)
 //! gcs://bucket/root
 //! b2://bucket/root?bucket_id=<id>                              (Backblaze native; keys via STORAGE_OPT_*)
 //! azblob://container/root?account_name=acct&endpoint=https://acct.blob.core.windows.net

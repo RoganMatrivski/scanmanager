@@ -81,7 +81,7 @@ pub fn init(config: &Config) -> eyre::Result<()> {
 }
 
 /// Shared working storage for files moving between pipeline steps. Must be
-/// reachable by every worker (S3/R2 in production), since each step can run
+/// reachable by every worker (S3-compatible storage in production), since each step can run
 /// on a different worker.
 pub static APP_STORAGE: LazyLock<Storage> = LazyLock::new(|| statics().app_storage.clone());
 

@@ -101,8 +101,12 @@ curl -X PUT -H "$A" -H 'content-type: application/json' \
 curl -X PUT -H "$A" -H 'content-type: application/json' \
   "$M/config/client/REDIS_URL" -d '{"secret":"CLIENT_REDIS_URL"}'
 curl -X PUT -H "$A" -H 'content-type: application/json' \
-  "$M/config/worker/APP_STORAGE_URI" -d '{"value":"s3://scans/tmp?region=auto"}'
+  "$M/config/worker/APP_STORAGE_URI"   -d '{"value":"s3://<bucket>/tmp?endpoint=https://s3.<region>.backblazeb2.com&region=<region>"}'
+curl -X PUT -H "$A" -H 'content-type: application/json'   "$M/config/worker/APP_STORAGE_OPT_SECRET_ACCESS_KEY" -d '{"secret":"B2_APPLICATION_KEY"}'
 ```
+
+Storage setup (Backblaze B2 and other S3-compatible services) is in
+[`docs/storage.md`](../docs/storage.md).
 
 Clients should get a Redis login that can only add jobs; see
 [`docs/redis.md`](../docs/redis.md).
