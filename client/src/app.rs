@@ -5,6 +5,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use eyre::WrapErr;
 use iroh_blobs::Hash;
 use scanmanager_core::ingest::{self, IngestJob, Queue};
 use tokio::sync::Mutex;
@@ -161,16 +162,15 @@ impl App {
         Ok(())
     }
 
-    /// Untags the hash (GC then drops the stored copy), moves its files from
-    /// the watch folder to `dest` and stops following it.
+    /// Moves the hash's files from the watch folder to `dest`, then untags it
+    /// (GC then drops the stored copy) and stops following it.
+    ///
+    /// Moves come first: if one fails (e.g. the folder isn't writable), the
+    /// tags stay, the caller gets the error, and a repeated release tries
+    /// again. Untagging first would answer the repeat with "nothing pending"
+    /// and leave the original in the watch folder, untracked.
     async fn let_go(&self, jobs: &mut Jobs, hash: Hash, dest: &Path) -> eyre::Result<Vec<String>> {
-        let names = self.store.untag(hash).await?;
-        for name in &names {
-            let from = self.watch_dir.join(name);
-            if from.exists() {
-                move_file(&from, dest, name)?;
-            }
-        }
+        let names = move_then_untag(&self.store, &self.watch_dir, hash, dest).await?;
         jobs.entries.remove(&hash.to_hex());
         Ok(names)
     }
@@ -195,6 +195,31 @@ impl App {
         tracing::info!(waiting = jobs.entries.len(), "Picked up where it left off");
         Ok(())
     }
+}
+
+/// See [`App::let_go`].
+async fn move_then_untag(
+    store: &Store,
+    watch_dir: &Path,
+    hash: Hash,
+    dest: &Path,
+) -> eyre::Result<Vec<String>> {
+    let names: Vec<String> = store
+        .pending()
+        .await?
+        .into_iter()
+        .filter(|(_, h)| *h == hash)
+        .map(|(name, _)| name)
+        .collect();
+    for name in &names {
+        let from = watch_dir.join(name);
+        if from.exists() {
+            move_file(&from, dest, name)
+                .wrap_err_with(|| format!("moving {} to {}", from.display(), dest.display()))?;
+        }
+    }
+    store.untag(hash).await?;
+    Ok(names)
 }
 
 /// Moves `from` into `dir`, adding `-1`, `-2`, ... to the name if taken.
@@ -231,5 +256,31 @@ mod tests {
         }
         assert_eq!(std::fs::read_to_string(done.join("a.jpg")).unwrap(), "one");
         assert_eq!(std::fs::read_to_string(done.join("a-1.jpg")).unwrap(), "two");
+    }
+
+    #[tokio::test]
+    async fn failed_move_keeps_the_file_pending() {
+        let dir = tempfile::tempdir().unwrap();
+        let watch = dir.path().join("scans");
+        std::fs::create_dir(&watch).unwrap();
+        let scan = watch.join("a.jpg");
+        std::fs::write(&scan, b"scan").unwrap();
+        let store = Store::open(&dir.path().join("blobs")).await.unwrap();
+        let hash = store.add(&scan, "a.jpg").await.unwrap();
+
+        // a file where the done folder should be: the move can't succeed
+        let blocked = watch.join("done");
+        std::fs::write(&blocked, b"").unwrap();
+        let err = move_then_untag(&store, &watch, hash, &blocked).await.unwrap_err();
+        assert!(format!("{err:#}").contains("moving"), "{err:#}");
+        assert!(scan.exists());
+        assert_eq!(store.pending().await.unwrap(), vec![("a.jpg".to_string(), hash)]);
+
+        // once the folder is usable, a repeated release goes through
+        std::fs::remove_file(&blocked).unwrap();
+        let moved = move_then_untag(&store, &watch, hash, &blocked).await.unwrap();
+        assert_eq!(moved, vec!["a.jpg".to_string()]);
+        assert!(!scan.exists() && blocked.join("a.jpg").exists());
+        assert!(store.pending().await.unwrap().is_empty());
     }
 }
