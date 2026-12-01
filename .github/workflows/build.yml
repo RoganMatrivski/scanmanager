@@ -3,8 +3,11 @@
 # run → Artifacts); pushing a `v*` tag also attaches them to a GitHub release.
 #
 # Platforms are the ones onnxruntime (`ort`, used by the worker) ships
-# prebuilt libraries for. Linux builds run on Ubuntu 22.04 so the binaries
-# need glibc 2.35 or newer, not whatever the newest runner has.
+# prebuilt libraries for. On Linux that library needs glibc 2.38+ and GCC
+# 13's libstdc++ to link, so the worker (and the tests, which include it)
+# build on Ubuntu 24.04 and need glibc 2.39+ to run (fine in Docker: the
+# image has 2.41). The client doesn't use ort and builds on Ubuntu 22.04,
+# so it runs on glibc 2.35+ (Ubuntu 22.04, Raspberry Pi OS bookworm).
 
 name: build
 
@@ -24,7 +27,7 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -37,18 +40,30 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: linux-x86_64
+          - name: linux-x86_64-client
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-          - name: linux-arm64
+            bins: scanmanager-client
+          - name: linux-x86_64-worker
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bins: scanmanager-worker
+          - name: linux-arm64-client
             os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
+            bins: scanmanager-client
+          - name: linux-arm64-worker
+            os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            bins: scanmanager-worker
           - name: windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
+            bins: scanmanager-client scanmanager-worker
           - name: macos-arm64
             os: macos-latest
             target: aarch64-apple-darwin
+            bins: scanmanager-client scanmanager-worker
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -57,12 +72,28 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.name }}
 
       - name: Build
-        run: >
-          cargo build --release --locked --target ${{ matrix.target }}
-          -p scanmanager-client -p scanmanager-worker
+        shell: bash
+        run: |
+          packages=()
+          for bin in ${{ matrix.bins }}; do packages+=(-p "$bin"); done
+          cargo build --release --locked --target ${{ matrix.target }} "${packages[@]}"
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          ext=""; [[ "${{ runner.os }}" == Windows ]] && ext=".exe"
+          for bin in ${{ matrix.bins }}; do
+            path="target/${{ matrix.target }}/release/$bin$ext"
+            "$path" --version
+            if [[ "${{ runner.os }}" == Linux ]]; then
+              # shared libraries it needs, and the newest glibc version it asks for
+              ldd "$path"
+              echo "needs $(objdump -T "$path" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+            fi
+          done
 
       - name: Package
         shell: bash
@@ -72,7 +103,7 @@ jobs:
           dir="scanmanager-$version-${{ matrix.name }}"
           mkdir "$dir"
           ext=""; [[ "${{ runner.os }}" == Windows ]] && ext=".exe"
-          for bin in scanmanager-client scanmanager-worker; do
+          for bin in ${{ matrix.bins }}; do
             cp "target/${{ matrix.target }}/release/$bin$ext" "$dir/"
           done
           cp docs/setup.md "$dir/"
@@ -83,16 +114,6 @@ jobs:
             tar czf "$dir.tar.gz" "$dir"
             echo "ARCHIVE=$dir.tar.gz" >> "$GITHUB_ENV"
           fi
-
-      - name: Smoke test
-        shell: bash
-        run: |
-          ext=""; [[ "${{ runner.os }}" == Windows ]] && ext=".exe"
-          for bin in scanmanager-client scanmanager-worker; do
-            "target/${{ matrix.target }}/release/$bin$ext" --version
-          done
-          # shared libraries the Linux binaries need (should be glibc only)
-          if [[ "${{ runner.os }}" == Linux ]]; then ldd target/${{ matrix.target }}/release/scanmanager-worker; fi
 
       - uses: actions/upload-artifact@v4
         with:
