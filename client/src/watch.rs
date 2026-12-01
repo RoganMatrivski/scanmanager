@@ -22,29 +22,61 @@ pub struct Options {
     pub settle: Duration,
 }
 
-/// Whether `path` is a scan this client should pick up (by name only).
-pub fn is_scan(dir: &Path, path: &Path) -> bool {
+/// Extensions of files still being written (scanners, SMB/FTP uploads and
+/// browsers save to one of these and rename when done).
+const IN_PROGRESS: &[&str] = &["tmp", "part", "partial", "crdownload", "download", "filepart"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A scan to pick up.
+    Scan,
+    /// Not ours or not finished: hidden, temporary, in a subfolder.
+    Skip,
+    /// A finished file the pipeline can't read (worth a warning).
+    Unsupported,
+}
+
+/// What `path` is to this client (by name only).
+pub fn classify(dir: &Path, path: &Path) -> Kind {
     if path.parent() != Some(dir) {
-        return false;
+        return Kind::Skip;
     }
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
+        return Kind::Skip;
     };
     if name.starts_with('.') || name.starts_with('~') {
-        return false;
+        return Kind::Skip;
     }
     let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return false;
+        return Kind::Skip;
     };
     let ext = ext.to_ascii_lowercase();
-    if ext == "tmp" || ext == "part" {
-        return false;
+    if IN_PROGRESS.contains(&ext.as_str()) {
+        Kind::Skip
+    } else if EXTENSIONS.contains(&ext.as_str()) {
+        Kind::Scan
+    } else {
+        Kind::Unsupported
     }
-    if !EXTENSIONS.contains(&ext.as_str()) {
-        tracing::warn!(file = %name, "Ignoring file: not an image type the pipeline can read");
-        return false;
+}
+
+#[cfg(test)]
+fn is_scan(dir: &Path, path: &Path) -> bool {
+    classify(dir, path) == Kind::Scan
+}
+
+/// Classifies `path`, warning about an unsupported file only the first time.
+fn check(dir: &Path, path: &Path, warned: &mut std::collections::HashSet<PathBuf>) -> bool {
+    match classify(dir, path) {
+        Kind::Scan => true,
+        Kind::Skip => false,
+        Kind::Unsupported => {
+            if warned.insert(path.to_path_buf()) {
+                tracing::warn!(file = %path.display(), "Ignoring file: not an image type the pipeline can read");
+            }
+            false
+        }
     }
-    true
 }
 
 /// Size and mtime, or `None` if it's not a readable regular file (yet).
@@ -126,10 +158,11 @@ pub fn spawn(opts: Options) -> eyre::Result<(Box<dyn Watcher + Send>, mpsc::Rece
     let settle = opts.settle;
     tokio::spawn(async move {
         let mut settler = Settler::default();
+        let mut warned = std::collections::HashSet::new();
         // files that arrived while the client was down
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for entry in entries.flatten() {
-                if is_scan(&dir, &entry.path()) {
+                if check(&dir, &entry.path(), &mut warned) {
                     settler.touch(entry.path(), Instant::now());
                 }
             }
@@ -138,7 +171,7 @@ pub fn spawn(opts: Options) -> eyre::Result<(Box<dyn Watcher + Send>, mpsc::Rece
         loop {
             tokio::select! {
                 Some(path) = event_rx.recv() => {
-                    if is_scan(&dir, &path) {
+                    if check(&dir, &path, &mut warned) {
                         settler.touch(path, Instant::now());
                     }
                 }
@@ -169,6 +202,8 @@ mod tests {
         assert!(!is_scan(dir, Path::new("/scans/.page.jpg")));
         assert!(!is_scan(dir, Path::new("/scans/~page.jpg")));
         assert!(!is_scan(dir, Path::new("/scans/page.jpg.part")));
+        assert_eq!(classify(dir, Path::new("/scans/page.jpg.PARTIAL")), Kind::Skip);
+        assert_eq!(classify(dir, Path::new("/scans/notes.txt")), Kind::Unsupported);
         assert!(!is_scan(dir, Path::new("/scans/page.tmp")));
         assert!(!is_scan(dir, Path::new("/scans/notes.txt")));
         assert!(!is_scan(dir, Path::new("/scans/noext")));
