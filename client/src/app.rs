@@ -10,7 +10,7 @@ use scanmanager_core::ingest::{self, IngestJob, Queue};
 use tokio::sync::Mutex;
 use ulid::Ulid;
 
-use crate::jobs::{Action, Entry, Jobs, Policy, decide};
+use crate::jobs::{Action, Entry, GiveUpReason, Jobs, Policy, decide};
 use crate::store::Store;
 
 pub struct App {
@@ -128,12 +128,18 @@ impl App {
                     e.task_id = None;
                     e.next_check = at;
                 }
-                Action::GiveUp => {
-                    tracing::error!(
-                        name = %entry.name,
-                        rounds = entry.rounds,
-                        "Giving up on this file, moving it to the failed folder"
-                    );
+                Action::GiveUp(reason) => {
+                    match reason {
+                        GiveUpReason::Fatal => tracing::error!(
+                            name = %entry.name,
+                            "The worker can't process this file (see the worker log), moving it to the failed folder"
+                        ),
+                        GiveUpReason::TooManyRounds => tracing::error!(
+                            name = %entry.name,
+                            rounds = entry.rounds,
+                            "Giving up after too many failed jobs, moving it to the failed folder"
+                        ),
+                    }
                     let hash: Hash = key.parse()?;
                     self.let_go(&mut jobs, hash, &self.failed_dir).await?;
                 }

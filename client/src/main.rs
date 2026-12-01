@@ -82,8 +82,10 @@ struct RunArgs {
     #[arg(long, env = "RETRY_BASE_SECS", default_value_t = 300)]
     retry_base_secs: u64,
 
-    /// Dead jobs before a file is moved to the failed folder
-    #[arg(long, env = "MAX_ROUNDS", default_value_t = 5)]
+    /// Dead jobs before a file is moved to the failed folder; 0 = keep
+    /// retrying forever. Files the worker can't process (e.g. a corrupt
+    /// image) go to the failed folder right away either way.
+    #[arg(long, env = "MAX_ROUNDS", default_value_t = 0)]
     max_rounds: u32,
 
     /// How often running jobs are checked
@@ -147,7 +149,7 @@ async fn main() -> Result<(), Report> {
         policy: jobs::Policy {
             check_every: Duration::from_secs(run.check_every_secs),
             retry_base: Duration::from_secs(run.retry_base_secs),
-            max_rounds: run.max_rounds,
+            max_rounds: (run.max_rounds > 0).then_some(run.max_rounds),
             ..jobs::Policy::default()
         },
     });

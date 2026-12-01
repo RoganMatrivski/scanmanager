@@ -54,8 +54,12 @@ pub enum TaskState {
     Active,
     /// The last step finished.
     Done,
-    /// A step gave up (out of retries) or was killed.
+    /// A step ran out of retries (e.g. the client was offline). Worth
+    /// queueing again later.
     Dead,
+    /// A step failed in a way retrying can't fix (the worker raised an
+    /// `AbortError`, e.g. the image can't be decoded). Don't queue it again.
+    Killed,
     /// No record of the first task (never enqueued, or cleaned up).
     Unknown,
 }
@@ -75,12 +79,16 @@ pub async fn task_state(queue: &mut Queue, task_id: Ulid) -> eyre::Result<(TaskS
     // a workflow has a handful of steps; the bound only guards against loops
     for _ in 0..64 {
         let key = id.to_string();
+        let meta = format!("{}:{key}", config.job_meta_hash());
+        let status: Option<String> = conn.hget(&meta, "status").await?;
+        // Killed tasks are in the dead set too, so look at the status first.
+        if status.as_deref() == Some("Killed") {
+            return Ok((TaskState::Killed, id));
+        }
         let dead: bool = conn.sismember(config.dead_jobs_set(), &key).await?;
         if dead {
             return Ok((TaskState::Dead, id));
         }
-        let meta = format!("{}:{key}", config.job_meta_hash());
-        let status: Option<String> = conn.hget(&meta, "status").await?;
         let state = match status.as_deref() {
             // a next step that isn't written yet still counts as running
             None if id != task_id => TaskState::Active,
@@ -95,7 +103,6 @@ pub async fn task_state(queue: &mut Queue, task_id: Ulid) -> eyre::Result<(TaskS
                     None => TaskState::Done,
                 }
             }
-            Some("Killed") => TaskState::Dead,
             Some(_) => TaskState::Active,
         };
         return Ok((state, id));
