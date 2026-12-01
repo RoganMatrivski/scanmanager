@@ -113,7 +113,9 @@ fn check_writable(dir: &std::path::Path) -> eyre::Result<()> {
         .and_then(|()| std::fs::remove_file(&probe))
         .map_err(|e| {
             eyre::eyre!(
-                "can't write to {}: {e}. The client moves scans out of this folder, so it needs                  write access. In Docker the client runs as uid 10001: `sudo chown -R 10001 <scan folder>`                  on the host, or set `user:` in the compose file to the folder's owner.",
+                "can't write to {}: {e}. The client moves scans out of this folder, so it needs \
+                 write access. In Docker, set PUID/PGID to the folder's owner \
+                 (`stat -c '%u %g' <scan folder>` on the host).",
                 dir.display()
             )
         })
@@ -142,14 +144,6 @@ async fn main() -> Result<(), Report> {
     };
 
     let _lock = machine::lock_state_dir(&state_dir, Role::Client)?;
-    let config = machine::load_settings(
-        Role::Client,
-        args.manager_url.as_deref(),
-        args.manager_token.clone(),
-        &state_dir,
-    )
-    .await?;
-    let queue = ingest::connect(config.require("REDIS_URL")?).await?;
 
     let watch_dir = std::path::absolute(&run.watch_dir)?;
     if !watch_dir.is_dir() {
@@ -160,6 +154,16 @@ async fn main() -> Result<(), Report> {
     for dir in [&watch_dir, &done_dir, &failed_dir] {
         check_writable(dir)?;
     }
+
+    let config = machine::load_settings(
+        Role::Client,
+        args.manager_url.as_deref(),
+        args.manager_token.clone(),
+        &state_dir,
+    )
+    .await?;
+    let queue = ingest::connect(config.require("REDIS_URL")?).await?;
+
     let store = store::Store::open(&state_dir.join("blobs")).await?;
     let app = Arc::new(app::App {
         id: key.id().to_string(),
