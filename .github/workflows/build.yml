@@ -1,0 +1,119 @@
+# Tests, then release builds of scanmanager-client and scanmanager-worker for
+# each platform. Every run uploads them as workflow artifacts (Actions tab →
+# run → Artifacts); pushing a `v*` tag also attaches them to a GitHub release.
+#
+# Platforms are the ones onnxruntime (`ort`, used by the worker) ships
+# prebuilt libraries for. Linux builds run on Ubuntu 22.04 so the binaries
+# need glibc 2.35 or newer, not whatever the newest runner has.
+
+name: build
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --locked
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - name: linux-arm64
+            os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - name: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build
+        run: >
+          cargo build --release --locked --target ${{ matrix.target }}
+          -p scanmanager-client -p scanmanager-worker
+
+      - name: Package
+        shell: bash
+        run: |
+          # tag name for releases, short commit otherwise
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then version="$GITHUB_REF_NAME"; else version="${GITHUB_SHA::7}"; fi
+          dir="scanmanager-$version-${{ matrix.name }}"
+          mkdir "$dir"
+          ext=""; [[ "${{ runner.os }}" == Windows ]] && ext=".exe"
+          for bin in scanmanager-client scanmanager-worker; do
+            cp "target/${{ matrix.target }}/release/$bin$ext" "$dir/"
+          done
+          cp docs/setup.md "$dir/"
+          if [[ "${{ runner.os }}" == Windows ]]; then
+            7z a "$dir.zip" "$dir" >/dev/null
+            echo "ARCHIVE=$dir.zip" >> "$GITHUB_ENV"
+          else
+            tar czf "$dir.tar.gz" "$dir"
+            echo "ARCHIVE=$dir.tar.gz" >> "$GITHUB_ENV"
+          fi
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          ext=""; [[ "${{ runner.os }}" == Windows ]] && ext=".exe"
+          for bin in scanmanager-client scanmanager-worker; do
+            "target/${{ matrix.target }}/release/$bin$ext" --version
+          done
+          # shared libraries the Linux binaries need (should be glibc only)
+          if [[ "${{ runner.os }}" == Linux ]]; then ldd target/${{ matrix.target }}/release/scanmanager-worker; fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scanmanager-${{ matrix.name }}
+          path: ${{ env.ARCHIVE }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum -- * > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
