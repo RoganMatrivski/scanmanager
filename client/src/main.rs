@@ -124,6 +124,7 @@ async fn main() -> Result<(), Report> {
         Command::Run(run) => run,
     };
 
+    let _lock = machine::lock_state_dir(&state_dir, Role::Client)?;
     let config = machine::load_settings(
         Role::Client,
         args.manager_url.as_deref(),

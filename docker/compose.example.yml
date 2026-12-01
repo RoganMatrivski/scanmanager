@@ -33,6 +33,10 @@ services:
       - client-data:/data
     # user: "1000:1000"
 
+  # More workers: copy this service (worker-2, ...) with its own volume.
+  # Don't use `--scale` with one shared volume: the machine key in /data is
+  # the worker's identity, and a second worker on the same /data refuses to
+  # start.
   worker:
     build:
       context: ..

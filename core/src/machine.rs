@@ -48,6 +48,32 @@ pub fn default_state_dir(role: Role) -> PathBuf {
         .join(role.as_str())
 }
 
+/// Locks the state directory for as long as the returned file is kept open.
+///
+/// The state directory holds the machine key, which is also the machine's
+/// iroh identity. Two processes with the same identity break each other's
+/// connections (replies go to whichever one the relay saw last), so a second
+/// process on the same directory is refused instead.
+pub fn lock_state_dir(state_dir: &Path, role: Role) -> eyre::Result<std::fs::File> {
+    std::fs::create_dir_all(state_dir)?;
+    let path = state_dir.join("lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => eyre::bail!(
+            "another scanmanager {role} is already running with the state directory {}. \
+             Each {role} needs its own (--state-dir / SCANMANAGER_STATE_DIR, or its own \
+             /data volume in Docker), because the machine key in it is its identity.",
+            state_dir.display()
+        ),
+        Err(std::fs::TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
 pub fn load_key(state_dir: &Path) -> eyre::Result<NodeKey> {
     NodeKey::load_or_create(&state_dir.join(KEY_FILE))
 }
@@ -95,5 +121,20 @@ fn from_env(role: Role) -> Config {
         name: None,
         values: std::env::vars().collect(),
         missing: vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn second_lock_on_the_same_dir_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = lock_state_dir(dir.path(), Role::Worker).unwrap();
+        let err = lock_state_dir(dir.path(), Role::Worker).unwrap_err();
+        assert!(err.to_string().contains("already running"), "{err}");
+        drop(first);
+        lock_state_dir(dir.path(), Role::Worker).unwrap();
     }
 }

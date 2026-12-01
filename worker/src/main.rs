@@ -27,6 +27,7 @@ async fn main() -> Result<(), Report> {
         return Ok(());
     }
 
+    let _lock = machine::lock_state_dir(&state_dir, Role::Worker)?;
     let config = machine::load_settings(
         Role::Worker,
         args.manager_url.as_deref(),
