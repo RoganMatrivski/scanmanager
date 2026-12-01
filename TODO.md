@@ -106,7 +106,8 @@ The pipeline is now `prepare → paperless → finish`.
 - [x] The client program (`client/`, Rust): watches a folder with `notify` (`--poll` for Docker Desktop / SMB / NFS mounts), waits until a file stops changing, copies it into its iroh-blobs store, and queues a job ticket. One file = one job; images only. See `client/README.md`.
 - [x] Each waiting file has a "keep" tag in the blob store (`pending/<file name>`) so it isn't cleaned up before a worker has it.
 - [x] Release message over iroh (`scanmanager/release/1`): the client drops the tag (the stored copy is garbage-collected) and moves the original to `done/`.
-- [x] Worker `fetch` step downloads the file by hash. apalis-redis only retries 25 times within ~10 minutes, so retrying "with increasing waits" is done by the client: it follows its jobs and queues a dead one again after 5 min, doubling up to 6 h, and moves the file to `failed/` after 5 dead jobs.
+- [x] Worker `fetch` step downloads the file by hash. apalis-redis only retries 25 times within ~10 minutes, so retrying "with increasing waits" is done by the client: it follows its jobs and queues a dead one again after 5 min, doubling up to 6 h, forever by default (`MAX_ROUNDS` to cap it).
+- [x] Fatal vs. retryable errors: the worker ends jobs that can't succeed (undecodable image, Paperless rejecting the document, malformed ticket) with apalis' `AbortError`; the client sees `Killed` and moves the file to `failed/` right away instead of retrying.
 - [x] Worker `release` step runs after Paperless, is retried by apalis and harmless if repeated.
 - [x] The same file isn't processed twice: the client queues each hash once at a time, and `fetch` skips hashes the worker has already stored (`ingest/<hash>.done` marker), so a lost release never means a second archive or Paperless upload.
 - [x] Docker: `docker/Dockerfile` (targets `client` and `worker`) and `docker/compose.example.yml`. Tested on Docker Desktop.

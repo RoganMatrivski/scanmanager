@@ -48,12 +48,12 @@ public relays (direct connections are used when the network allows).
 |---|---|---|
 | `--watch-dir` / `WATCH_DIR` | required (`/scans` in Docker) | Folder the scanner saves into |
 | `--done-dir` / `DONE_DIR` | `<watch dir>/done` | Where files go once stored |
-| `--failed-dir` / `FAILED_DIR` | `<watch dir>/failed` | Where files go after repeated failures |
+| `--failed-dir` / `FAILED_DIR` | `<watch dir>/failed` | Where files go when they can't be processed (or after `MAX_ROUNDS`) |
 | `--poll` / `WATCH_POLL` | off | Poll instead of file system events; needed on Docker Desktop bind mounts and SMB/NFS shares |
 | `--settle-secs` / `SETTLE_SECS` | 3 | A file is taken once it hasn't changed for this long |
 | `--check-every-secs` / `CHECK_EVERY_SECS` | 60 | How often queued jobs are checked |
 | `--retry-base-secs` / `RETRY_BASE_SECS` | 300 | Wait before re-queueing a dead job; doubles each time (max 6 h) |
-| `--max-rounds` / `MAX_ROUNDS` | 5 | Dead jobs before a file goes to `failed/` |
+| `--max-rounds` / `MAX_ROUNDS` | 0 (forever) | Dead jobs before a file goes to `failed/`; 0 = keep retrying |
 | `--state-dir` / `SCANMANAGER_STATE_DIR` | `<local data dir>/scanmanager/client` (`/data` in Docker) | Key, saved settings, blob store, job list |
 | `--manager-url` / `MANAGER_URL` | — | Without it, settings come from the environment (development) |
 | `--manager-token` / `MANAGER_TOKEN` | — | Use a machine token instead of the key |
@@ -68,10 +68,25 @@ One file is one job. Two files with the same content are one job; both go to
 
 ## When things go wrong
 
-- **Client offline when a worker tries to fetch.** The job runs out of
-  retries after about 10 minutes and dies. The client notices (it checks its
-  jobs every minute), waits, and queues the file again: 5 min, then 10, 20,
-  … up to 6 h. After 5 dead jobs the file is moved to `failed/`.
+The worker sorts failures into two kinds:
+
+- **Fatal: retrying can't fix it.** The image can't be decoded or processed,
+  Paperless rejects or fails to consume the document, or the job ticket is
+  malformed. The worker ends the job at once (apalis `AbortError`, status
+  `Killed`, no retries), and the client moves the file to `failed/` at its
+  next check. The reason is in the worker log.
+- **Everything else: might fix itself.** The client is offline, storage or
+  Redis has a hiccup, Paperless is down or busy (5xx, 401/403/404/408/429),
+  a timeout. apalis retries the job 25 times (about 10 minutes); if it still
+  fails, the job dies. The client notices (it checks its jobs every minute),
+  waits, and queues the file again: 5 min, then 10, 20, … up to 6 h between
+  tries, **forever** by default. Set `MAX_ROUNDS` to give up after that many
+  dead jobs instead.
+
+Cases:
+
+- **Client offline when a worker tries to fetch.** Not fatal: queued again
+  once the client is back (within its retry wait).
 - **Client offline when the worker releases.** The worker has already stored
   everything and left a marker (`ingest/<hash>.done` in its temp storage).
   When the client queues the file again, the worker sees the marker and only
