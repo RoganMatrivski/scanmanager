@@ -103,6 +103,22 @@ fn init_logging(verbose: u8) {
     fmt().with_writer(std::io::stderr).with_env_filter(filter).init();
 }
 
+/// Files are moved out of the watch folder into `done/` and `failed/`, which
+/// needs write access to all three. Checked at startup so a permission problem
+/// shows up now, not as failed releases later.
+fn check_writable(dir: &std::path::Path) -> eyre::Result<()> {
+    let probe = dir.join(".scanmanager-write-test");
+    std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(&probe, b""))
+        .and_then(|()| std::fs::remove_file(&probe))
+        .map_err(|e| {
+            eyre::eyre!(
+                "can't write to {}: {e}. The client moves scans out of this folder, so it needs                  write access. In Docker the client runs as uid 10001: `sudo chown -R 10001 <scan folder>`                  on the host, or set `user:` in the compose file to the folder's owner.",
+                dir.display()
+            )
+        })
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Report> {
     machine::install_crypto_provider();
@@ -139,11 +155,16 @@ async fn main() -> Result<(), Report> {
     if !watch_dir.is_dir() {
         eyre::bail!("watch folder {} does not exist", watch_dir.display());
     }
+    let done_dir = run.done_dir.unwrap_or_else(|| watch_dir.join("done"));
+    let failed_dir = run.failed_dir.unwrap_or_else(|| watch_dir.join("failed"));
+    for dir in [&watch_dir, &done_dir, &failed_dir] {
+        check_writable(dir)?;
+    }
     let store = store::Store::open(&state_dir.join("blobs")).await?;
     let app = Arc::new(app::App {
         id: key.id().to_string(),
-        done_dir: run.done_dir.unwrap_or_else(|| watch_dir.join("done")),
-        failed_dir: run.failed_dir.unwrap_or_else(|| watch_dir.join("failed")),
+        done_dir,
+        failed_dir,
         watch_dir: watch_dir.clone(),
         store: store.clone(),
         jobs: Mutex::new(jobs::Jobs::load(&state_dir.join("jobs.json"))?),
