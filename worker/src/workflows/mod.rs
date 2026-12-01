@@ -9,6 +9,17 @@ use apalis::prelude::*;
 use apalis_workflow::SteppedFlow;
 use scanmanager_core::ingest::Queue;
 
+/// Wraps an error that retrying can't fix (an image that can't be decoded,
+/// a malformed ticket, a document Paperless rejects). apalis then ends the
+/// job at once as `Killed` instead of retrying, and the client moves the
+/// file to `failed/`. Everything else (network, storage, timeouts) is left
+/// as a normal error: apalis retries it and the client queues it again.
+pub fn fatal(error: impl Into<BoxDynError>) -> BoxDynError {
+    let error = error.into();
+    tracing::error!("Giving up on this file: {error}");
+    Box::new(AbortError::new(error))
+}
+
 /// Last step: drop the working file (and Paperless marker) from `APP_STORAGE`.
 async fn finish(file: FileData) -> Result<FileData, BoxDynError> {
     if !file.file_key.is_empty() {

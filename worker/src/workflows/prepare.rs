@@ -3,7 +3,7 @@ use scanmanager_imgproc as imgproc;
 use uuid::Uuid;
 
 use crate::statics::ARCHIVE_STORAGE;
-use crate::workflows::FileData;
+use crate::workflows::{FileData, fatal};
 
 /// Orient + classify + encode in one step, so the image never round-trips
 /// through storage between the two.
@@ -16,13 +16,25 @@ pub async fn prepare(file: FileData) -> Result<FileData, BoxDynError> {
     }
     let bytes = file.read().await?;
 
+    // Decoding and processing only depend on the bytes, so if they fail once
+    // they fail every time: fatal. Reading/writing storage stays retryable.
     let images = tokio::task::spawn_blocking(move || -> eyre::Result<imgproc::Images> {
         let img = image::load_from_memory(&bytes)?;
         let orient = imgproc::detect_orientation(&img)?;
         tracing::debug!(?orient, "Detected orientation");
         imgproc::process_dynamic(orient.correct(img))
     })
-    .await??;
+    .await?;
+    let images = match images {
+        Ok(images) => images,
+        Err(e) => {
+            // the job ends here (finish won't run), so drop the working copy
+            if let Err(del) = file.delete().await {
+                tracing::warn!(name = %file.name, "Couldn't delete working file: {del:#}");
+            }
+            return Err(fatal(e.wrap_err(format!("can't process {}", file.name))));
+        }
+    };
 
     let archive_key = archive(&file, &images.archive, &images.archive_ext).await?;
     tracing::info!(name = %file.name, %archive_key, "Archived");

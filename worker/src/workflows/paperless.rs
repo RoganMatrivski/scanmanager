@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 use crate::statics::APP_STORAGE;
-use crate::workflows::FileData;
+use crate::workflows::{FileData, fatal};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
@@ -54,7 +54,11 @@ pub async fn paperless(file: FileData) -> Result<FileData, BoxDynError> {
     Ok(file)
 }
 
-async fn upload(client: &reqwest::Client, base_url: &str, file: &FileData) -> eyre::Result<String> {
+async fn upload(
+    client: &reqwest::Client,
+    base_url: &str,
+    file: &FileData,
+) -> Result<String, BoxDynError> {
     let part = reqwest::multipart::Part::bytes(file.read().await?).file_name(file.name.clone());
     let form = reqwest::multipart::Form::new().part("document", part);
 
@@ -67,7 +71,12 @@ async fn upload(client: &reqwest::Client, base_url: &str, file: &FileData) -> ey
     let status = response.status();
     if !status.is_success() {
         let text = response.text().await.unwrap_or_default();
-        eyre::bail!("Paperless upload failed: {status} - {text}");
+        let error = eyre::eyre!("Paperless upload failed: {status} - {text}");
+        // Paperless rejected the document itself. Auth, rate limits and
+        // server errors can go away, so those are retried.
+        let retryable = status.is_server_error()
+            || matches!(status.as_u16(), 401 | 403 | 404 | 408 | 429);
+        return Err(if retryable { error.into() } else { fatal(error) });
     }
     Ok(response.json::<String>().await?)
 }
@@ -80,11 +89,11 @@ async fn wait_for_task(
     base_url: &str,
     task_id: &str,
     timeout: Duration,
-) -> eyre::Result<()> {
+) -> Result<(), BoxDynError> {
     let start = Instant::now();
     loop {
         if start.elapsed() > timeout {
-            eyre::bail!("Paperless task {task_id} timed out");
+            return Err(eyre::eyre!("Paperless task {task_id} timed out").into());
         }
         tokio::time::sleep(POLL_INTERVAL).await;
 
@@ -118,8 +127,9 @@ async fn wait_for_task(
         match status.as_str() {
             "success" => return Ok(()),
             "failure" | "revoked" => {
+                // Paperless tried and couldn't consume the document
                 let result = task.get("result_data").or_else(|| task.get("result"));
-                eyre::bail!("Paperless task {task_id} {status}: {result:?}");
+                return Err(fatal(eyre::eyre!("Paperless task {task_id} {status}: {result:?}")));
             }
             _ => {}
         }

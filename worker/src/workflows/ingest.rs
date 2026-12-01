@@ -19,7 +19,7 @@ use scanmanager_core::net::endpoint_id;
 use tracing::info;
 
 use crate::statics::{APP_STORAGE, endpoint};
-use crate::workflows::FileData;
+use crate::workflows::{FileData, fatal};
 use crate::workflows::filedata::Source;
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(120);
@@ -45,8 +45,9 @@ pub async fn fetch(job: IngestJob) -> Result<FileData, BoxDynError> {
         });
     }
 
-    let hash: Hash = job.hash.parse()?;
-    let client = endpoint_id(&job.client)?;
+    // a ticket that can't be read never gets better
+    let hash: Hash = job.hash.parse().map_err(fatal)?;
+    let client = endpoint_id(&job.client).map_err(fatal)?;
 
     // A fresh in-memory store per job: the bytes are copied to APP_STORAGE
     // right away and the store is dropped with them.
@@ -76,8 +77,8 @@ pub async fn release(file: FileData) -> Result<FileData, BoxDynError> {
         APP_STORAGE.create(&marker, file.name.clone(), None).await?;
     }
 
-    let hash: Hash = source.hash.parse()?;
-    let client = endpoint_id(&source.client)?;
+    let hash: Hash = source.hash.parse().map_err(fatal)?;
+    let client = endpoint_id(&source.client).map_err(fatal)?;
     tokio::time::timeout(RELEASE_TIMEOUT, async {
         let conn = endpoint().connect(client, RELEASE_ALPN).await?;
         let (mut send, mut recv) = conn.open_bi().await?;
