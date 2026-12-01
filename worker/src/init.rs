@@ -38,6 +38,11 @@ pub enum Command {
         /// Worker name (defaults to `scanmanager-worker-<host>-<random>`)
         #[arg(long)]
         name: Option<String>,
+
+        /// Jobs this worker runs at the same time. Keep it low so jobs
+        /// spread over all workers instead of piling onto the first one.
+        #[arg(long, env = "WORKER_CONCURRENCY", default_value_t = 1)]
+        concurrency: usize,
     },
 }
 

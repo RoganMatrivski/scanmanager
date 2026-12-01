@@ -32,7 +32,7 @@ async fn finish(file: FileData) -> Result<FileData, BoxDynError> {
     Ok(file)
 }
 
-pub async fn run_worker(queue: Queue, name: String) -> eyre::Result<()> {
+pub async fn run_worker(queue: Queue, name: String, concurrency: usize) -> eyre::Result<()> {
     let workflow = SteppedFlow::new("scanmanager")
         .and_then(ingest::fetch)
         .and_then(prepare::prepare)
@@ -40,8 +40,11 @@ pub async fn run_worker(queue: Queue, name: String) -> eyre::Result<()> {
         .and_then(ingest::release)
         .and_then(finish);
 
+    // Without a limit a worker takes every job it can fetch, so one worker
+    // ends up with the whole backlog while the others sit idle.
     WorkerBuilder::new(name)
         .backend(queue)
+        .concurrency(concurrency)
         .on_event(|_ctx, ev| tracing::debug!("Event: {ev:?}"))
         .build(workflow)
         .run()

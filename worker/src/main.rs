@@ -41,10 +41,10 @@ async fn main() -> Result<(), Report> {
 
     match args.command {
         Command::Id => unreachable!("handled above"),
-        Command::Work { name } => {
+        Command::Work { name, concurrency } => {
             let name = name.unwrap_or_else(default_worker_name);
-            tracing::info!(%name, queue = scanmanager_core::QUEUE, "Starting worker");
-            workflows::run_worker(queue, name).await?;
+            tracing::info!(%name, concurrency, queue = scanmanager_core::QUEUE, "Starting worker");
+            workflows::run_worker(queue, name, concurrency.max(1)).await?;
         }
     }
 
