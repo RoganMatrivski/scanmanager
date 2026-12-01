@@ -7,4 +7,5 @@ target/
 .vscode/
 manager/*
 !manager/openapi.json
-docker/
+docker/*
+!docker/entrypoint.sh

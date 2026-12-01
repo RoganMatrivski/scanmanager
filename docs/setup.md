@@ -134,6 +134,7 @@ What a machine can set locally (everything else comes from the manager):
 | Variable | Machine | Default | When to set it |
 |---|---|---|---|
 | `MANAGER_URL` | both | — | Always |
+| `PUID` / `PGID` | both | 10001 | Client: the scan folder's owner. Worker: rarely |
 | `WATCH_POLL` | client | off | `true` on Docker Desktop, or when the scan folder is an SMB/NFS share |
 | `WATCH_DIR` / `DONE_DIR` / `FAILED_DIR` | client | `/scans`, `/scans/done`, `/scans/failed` | Rarely; mount the scanner folder at `/scans` instead |
 | `MAX_ROUNDS` | client | 0 (retry forever) | To give up on a file after N dead jobs |
@@ -143,10 +144,11 @@ What a machine can set locally (everything else comes from the manager):
 
 Watch out for:
 
-- **Scan folder permissions.** The client container runs as uid 10001 and
-  must be able to write to the scan folder (it moves files to `done/` and
-  `failed/`): `sudo chown -R 10001 ./scans`, or set `user:` in the compose
-  file to the folder's owner.
+- **Scan folder permissions.** The client must be able to write to the scan
+  folder (it moves files to `done/` and `failed/`). Set `PUID`/`PGID` to
+  the folder's owner (`stat -c '%u %g' ./scans`); the container hands its
+  `/data` volume to that user and runs as it. Without them it runs as
+  10001:10001. The client refuses to start if it can't write the folders.
 - **One `/data` per worker.** The machine key in it is the worker's identity.
   For more workers, copy the service with its own volume; don't use
   `--scale` with one shared volume (a second worker on the same `/data`

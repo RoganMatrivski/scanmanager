@@ -22,16 +22,18 @@ services:
     restart: unless-stopped
     environment:
       <<: *manager
+      # The client runs as this user and must be able to write the scan
+      # folder (it moves files to done/ and failed/). Use the folder's owner:
+      #   stat -c '%u %g' ./scans
+      PUID: "1000"
+      PGID: "1000"
       # Docker Desktop (Windows/macOS) bind mounts and SMB/NFS shares don't
       # report file changes; poll instead. Not needed for a local Linux folder.
       # WATCH_POLL: "true"
     volumes:
-      # The folder the scanner saves into. The container user (uid 10001)
-      # must be able to write here to move files to done/ and failed/:
-      #   sudo chown -R 10001 ./scans    (or set `user:` below to its owner)
+      # The folder the scanner saves into
       - ./scans:/scans
       - client-data:/data
-    # user: "1000:1000"
 
   # More workers: copy this service (worker-2, ...) with its own volume.
   # Don't use `--scale` with one shared volume: the machine key in /data is

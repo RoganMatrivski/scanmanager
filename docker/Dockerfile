@@ -23,22 +23,22 @@ FROM debian:trixie-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --uid 10001 --create-home --home-dir /home/scanmanager scanmanager \
-    && mkdir -p /data \
-    && chown scanmanager /data
+    && mkdir -p /data
 # Machine key, last settings from the manager (and the client's blob store)
 ENV SCANMANAGER_STATE_DIR=/data
 VOLUME /data
-USER scanmanager
+# Starts as root only to hand /data to PUID:PGID (default 10001:10001), then
+# runs the program as that user; see entrypoint.sh.
+COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 FROM runtime AS client
 COPY --from=build /out/scanmanager-client /usr/local/bin/
 # The scanner's folder; done/ and failed/ are created inside it
 ENV WATCH_DIR=/scans
-ENTRYPOINT ["scanmanager-client", "-v"]
+ENTRYPOINT ["entrypoint.sh", "scanmanager-client", "-v"]
 CMD ["run"]
 
 FROM runtime AS worker
 COPY --from=build /out/scanmanager-worker /usr/local/bin/
-ENTRYPOINT ["scanmanager-worker", "-v"]
+ENTRYPOINT ["entrypoint.sh", "scanmanager-worker", "-v"]
 CMD ["work"]
