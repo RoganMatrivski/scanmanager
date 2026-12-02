@@ -44,7 +44,7 @@ impl FileData {
             .unwrap_or(&self.name)
     }
 
-    /// Original stem with a new extension, e.g. `report.webp`.
+    /// Original stem with a new extension, e.g. `report.jpg`.
     pub fn name_with_ext(&self, ext: &str) -> String {
         format!("{}.{ext}", self.stem())
     }

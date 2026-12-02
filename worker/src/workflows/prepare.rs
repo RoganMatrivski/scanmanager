@@ -9,7 +9,9 @@ use crate::workflows::{FileData, fatal};
 /// through storage between the two.
 ///
 /// Archive copy goes to `ARCHIVE_STORAGE` as `<original stem>.<ext>`, and the
-/// OCR copy becomes the new working file (`name` = `<original stem>.webp`).
+/// OCR copy becomes the new working file (`<original stem>.jpg` or `.tif`).
+/// Both record the scan's DPI where the format allows: from the original's
+/// metadata, or estimated as A4 when it has none (see `imgproc::dpi`).
 pub async fn prepare(file: FileData) -> Result<FileData, BoxDynError> {
     if file.already_done {
         return Ok(file);
@@ -20,9 +22,10 @@ pub async fn prepare(file: FileData) -> Result<FileData, BoxDynError> {
     // they fail every time: fatal. Reading/writing storage stays retryable.
     let images = tokio::task::spawn_blocking(move || -> eyre::Result<imgproc::Images> {
         let img = image::load_from_memory(&bytes)?;
+        let (dpi, dpi_source) = imgproc::dpi::resolve(&bytes, img.width(), img.height());
         let orient = imgproc::detect_orientation(&img)?;
-        tracing::debug!(?orient, "Detected orientation");
-        imgproc::process_dynamic(orient.correct(img))
+        tracing::debug!(?orient, dpi, ?dpi_source, "Detected orientation and DPI");
+        imgproc::process_dynamic(orient.correct(img), dpi)
     })
     .await?;
     let images = match images {

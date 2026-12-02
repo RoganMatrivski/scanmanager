@@ -65,7 +65,7 @@ The pipeline is now `prepare → paperless → finish`.
 
 - [x] `orient` and `process` are combined into one `prepare` step, so the image isn't uploaded and downloaded again in between.
 - [x] The archive copy is saved to archive storage as `<original name>.<ext>`. If an identical file is already there it's reused; if a different file has that name, the new one gets `<name>-<8 hex chars>.<ext>`.
-- [x] The OCR copy is saved as `<original name>.webp` and that name is used for the Paperless upload. Temporary keys stay random (UUID).
+- [x] The OCR copy is saved as `<original name>.jpg` (colour) or `.tif` (the archive TIFF: grey, palette, black and white), with the scan's DPI recorded, and that name is used for the Paperless upload. Temporary keys stay random (UUID).
 - [x] The format mismatch is gone: `paperless` reads the plain WebP bytes.
 - [x] The `paperless` step is hooked into the pipeline. If `PAPERLESS_URL` isn't set it skips with a warning. It waits for Paperless to finish by polling `/api/tasks/?task_id=`.
 - [x] A retry can't create duplicates: after uploading, the step saves a small `<key>.paperless` marker with the task ID and checks it first next time. (A checksum lookup doesn't work: Paperless 3+ accepts duplicates by default, and its checksum format changes between versions.)
