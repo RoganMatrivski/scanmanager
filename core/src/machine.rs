@@ -104,12 +104,7 @@ pub async fn load_settings(
         return Ok(from_env(role));
     };
 
-    let auth = match manager_token {
-        // fallback for machines that use a token instead of their key
-        Some(token) => Auth::NodeToken(token),
-        None => Auth::Signed(load_key(state_dir)?),
-    };
-    let config = Config::load(url, auth, &state_dir.join(CACHE_FILE)).await?;
+    let config = Config::load(url, auth(manager_token, state_dir)?, &state_dir.join(CACHE_FILE)).await?;
 
     if config.role != role.as_str() {
         eyre::bail!(
@@ -123,6 +118,26 @@ pub async fn load_settings(
     }
     tracing::info!(node = %config.node_id, settings = config.values.len(), "Loaded settings from the manager");
     Ok(config)
+}
+
+/// A client for calls to the manager after startup, authenticated the same
+/// way as [`load_settings`]. `None` without a manager URL.
+pub fn manager_client(
+    manager_url: Option<&str>,
+    manager_token: Option<String>,
+    state_dir: &Path,
+) -> eyre::Result<Option<crate::Client>> {
+    manager_url
+        .map(|url| crate::manager::client(url, auth(manager_token, state_dir)?))
+        .transpose()
+}
+
+fn auth(manager_token: Option<String>, state_dir: &Path) -> eyre::Result<Auth> {
+    Ok(match manager_token {
+        // fallback for machines that use a token instead of their key
+        Some(token) => Auth::NodeToken(token),
+        None => Auth::Signed(load_key(state_dir)?),
+    })
 }
 
 fn from_env(role: Role) -> Config {

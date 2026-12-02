@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
-use crate::statics::APP_STORAGE;
+use crate::statics::{APP_STORAGE, Paperless};
 use crate::workflows::{FileData, fatal};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -18,6 +18,9 @@ pub fn marker_key(file: &FileData) -> String {
 
 /// Uploads the working file to Paperless (filename = original name) and waits
 /// for consumption. Skipped with a warning when `PAPERLESS_URL` is unset.
+///
+/// With `PAPERLESS_RAW_SCAN_FIELD` set, the document gets a manager link to
+/// its archive copy in that custom field, set in the same upload.
 pub async fn paperless(file: FileData) -> Result<FileData, BoxDynError> {
     if file.already_done {
         return Ok(file);
@@ -28,14 +31,7 @@ pub async fn paperless(file: FileData) -> Result<FileData, BoxDynError> {
     };
     let base_url = settings.url.as_str();
 
-    let mut headers = HeaderMap::new();
-    if let Some(api_key) = &settings.api_key {
-        headers.insert(AUTHORIZATION, HeaderValue::from_str(&format!("Token {api_key}"))?);
-    }
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(60))
-        .default_headers(headers)
-        .build()?;
+    let client = http_client(settings)?;
 
     let marker = marker_key(&file);
     let task_id = if APP_STORAGE.exists(&marker).await? {
@@ -43,7 +39,8 @@ pub async fn paperless(file: FileData) -> Result<FileData, BoxDynError> {
         info!(name = %file.name, task_id = %id, "Already uploaded, resuming poll");
         id
     } else {
-        let id = upload(&client, base_url, &file).await?;
+        let custom_fields = raw_scan_link(&file, settings).await?;
+        let id = upload(&client, base_url, &file, custom_fields).await?;
         APP_STORAGE.create(&marker, id.clone(), None).await?;
         info!(name = %file.name, task_id = %id, "Uploaded to Paperless, waiting for processing");
         id
@@ -54,23 +51,109 @@ pub async fn paperless(file: FileData) -> Result<FileData, BoxDynError> {
     Ok(file)
 }
 
+fn http_client(settings: &Paperless) -> eyre::Result<reqwest::Client> {
+    let mut headers = HeaderMap::new();
+    if let Some(api_key) = &settings.api_key {
+        headers.insert(AUTHORIZATION, HeaderValue::from_str(&format!("Token {api_key}"))?);
+    }
+    Ok(reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .default_headers(headers)
+        .build()?)
+}
+
+/// The `custom_fields` for the upload: `{"<field id>": "<manager link>"}`,
+/// or `None` when the link is turned off or can't be made for this file.
+/// A failed manager call is an error (retried), so a document never goes up
+/// without its link by accident.
+async fn raw_scan_link(file: &FileData, settings: &Paperless) -> Result<Option<String>, BoxDynError> {
+    let Some(field) = settings.raw_scan_field else {
+        return Ok(None);
+    };
+    // without a manager there is nothing to link to (warned about at startup)
+    let Some(manager) = crate::statics::manager() else {
+        return Ok(None);
+    };
+    let Some(key) = &file.archive_key else {
+        // a job queued by a worker from before this field existed
+        warn!(name = %file.name, "No archive copy recorded, uploading without the raw scan link");
+        return Ok(None);
+    };
+    let url = scanmanager_core::manager::create_link(manager, key, key).await?;
+    info!(name = %file.name, %url, "Raw scan link");
+    Ok(Some(serde_json::json!({ field.to_string(): url }).to_string()))
+}
+
+/// At startup: when `PAPERLESS_RAW_SCAN_FIELD` is set, checks that Paperless
+/// has that custom field and that it can hold a link. A wrong ID would
+/// otherwise make Paperless reject every upload. If Paperless can't be
+/// reached, only warns: it may come up later.
+pub async fn check_raw_scan_field() -> eyre::Result<()> {
+    let Some(settings) = crate::statics::paperless() else {
+        return Ok(());
+    };
+    let Some(field) = settings.raw_scan_field else {
+        return Ok(());
+    };
+    if crate::statics::manager().is_none() {
+        warn!(field, "PAPERLESS_RAW_SCAN_FIELD is set, but links need a manager (MANAGER_URL); documents get no link");
+        return Ok(());
+    }
+
+    let response = match http_client(settings)?
+        .get(format!("{}/api/custom_fields/{field}/", settings.url))
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            warn!(field, "Couldn't check the Paperless custom field: {e}");
+            return Ok(());
+        }
+    };
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        eyre::bail!("Paperless has no custom field {field} (PAPERLESS_RAW_SCAN_FIELD); see /api/custom_fields/ for the IDs");
+    }
+    if !status.is_success() {
+        warn!(field, %status, "Couldn't check the Paperless custom field");
+        return Ok(());
+    }
+    let body: Value = response.json().await?;
+    let name = body["name"].as_str().unwrap_or_default();
+    let data_type = body["data_type"].as_str().unwrap_or_default();
+    if !matches!(data_type, "url" | "string" | "longtext") {
+        eyre::bail!(
+            "Paperless custom field {field} ({name:?}) is of type {data_type:?}; the raw scan link needs a URL or text field"
+        );
+    }
+    info!(field, name, data_type, "Documents get a raw scan link");
+    Ok(())
+}
+
 async fn upload(
     client: &reqwest::Client,
     base_url: &str,
     file: &FileData,
+    custom_fields: Option<String>,
 ) -> Result<String, BoxDynError> {
-    post_document(client, base_url, &file.name, file.read().await?).await
+    post_document(client, base_url, &file.name, file.read().await?, custom_fields).await
 }
 
-/// Uploads `bytes` as `name`; returns the Paperless task ID.
+/// Uploads `bytes` as `name`, with optional `custom_fields` (JSON,
+/// `{"<field id>": <value>}`); returns the Paperless task ID.
 async fn post_document(
     client: &reqwest::Client,
     base_url: &str,
     name: &str,
     bytes: Vec<u8>,
+    custom_fields: Option<String>,
 ) -> Result<String, BoxDynError> {
     let part = reqwest::multipart::Part::bytes(bytes).file_name(name.to_string());
-    let form = reqwest::multipart::Form::new().part("document", part);
+    let mut form = reqwest::multipart::Form::new().part("document", part);
+    if let Some(fields) = custom_fields {
+        form = form.text("custom_fields", fields);
+    }
 
     let response = client
         .post(format!("{base_url}/api/documents/post_document/"))
@@ -172,7 +255,7 @@ mod tests {
 
         // a WebP header with nothing after it: accepted, then fails to consume
         let broken = b"RIFF\x24\x00\x00\x00WEBPVP8 \x18\x00\x00\x00".to_vec();
-        let task = post_document(&client, &url, "broken.webp", broken).await.unwrap();
+        let task = post_document(&client, &url, "broken.webp", broken, None).await.unwrap();
         let err = wait_for_task(&client, &url, &task, Duration::from_secs(120))
             .await
             .unwrap_err();
@@ -187,7 +270,7 @@ mod tests {
             )]))
             .build()
             .unwrap();
-        let err = post_document(&bad, &url, "x.webp", vec![1, 2, 3]).await.unwrap_err();
+        let err = post_document(&bad, &url, "x.webp", vec![1, 2, 3], None).await.unwrap_err();
         assert!(err.downcast_ref::<AbortError>().is_none(), "401 must not be fatal: {err}");
     }
 }

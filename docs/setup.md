@@ -91,6 +91,7 @@ put worker ARCHIVE_STORAGE_OPT_SECRET_ACCESS_KEY '{"secret":"B2_APPLICATION_KEY"
 put worker PAPERLESS_URL                         '{"value":"https://<paperless>"}'
 put worker PAPERLESS_API_KEY                     '{"secret":"PAPERLESS_API_KEY"}'
 # put worker PAPERLESS_TIMEOUT_SECS              '{"value":"300"}'   # optional
+# put worker PAPERLESS_RAW_SCAN_FIELD            '{"value":"1"}'     # optional, see below
 
 # clients
 put client REDIS_URL                             '{"secret":"CLIENT_REDIS_URL"}'
@@ -106,6 +107,26 @@ Check with `curl -H "$A" $M/config/worker` (secrets show only by name).
 | `*_STORAGE_OPT_ACCESS_KEY_ID`, `*_STORAGE_OPT_SECRET_ACCESS_KEY` | `worker` | Storage credentials |
 | `PAPERLESS_URL`, `PAPERLESS_API_KEY` | `worker` | Paperless upload; without `PAPERLESS_URL` the step is skipped |
 | `PAPERLESS_TIMEOUT_SECS` | `worker` | How long to wait for Paperless to consume a document (default 300) |
+| `PAPERLESS_RAW_SCAN_FIELD` | `worker` | ID of a Paperless custom field (URL or text) that gets a link to the scan's archive copy; unset: no link |
+
+### Raw scan links
+
+With `PAPERLESS_RAW_SCAN_FIELD` set, every new document gets a link to its
+archive copy in that custom field, e.g. `https://<manager>/f/<token>`.
+
+- Create the field in Paperless first (Settings → Custom fields, type
+  **URL**), and take its ID from `/api/custom_fields/`. The worker refuses
+  to start if the field doesn't exist or can't hold a link.
+- The manager serves the file itself, reading it from storage with the
+  worker's `ARCHIVE_STORAGE_*` settings (`s3://` only). The bucket stays
+  private and the link doesn't expire.
+- **Anyone with a link can open that file.** The token is random and can't
+  be guessed, but treat the link like the file. Revoke one with
+  `curl -X DELETE -H "$A" $M/links/<token>`; list them with
+  `curl -H "$A" $M/links`.
+- Only documents added after it is set get a link.
+- Needs a manager: without `MANAGER_URL` (local development) documents get
+  no link.
 
 Don't set `*_STORAGE_OPT_ROOT` together with an `s3://` URI: it replaces the
 folder in the URI.

@@ -47,6 +47,7 @@ APP_STORAGE_OPT_ACCESS_KEY_ID      scanmanager-test        (same for ARCHIVE_)
 APP_STORAGE_OPT_SECRET_ACCESS_KEY  {"secret":"TEST_S3_SECRET"}   (same for ARCHIVE_)
 PAPERLESS_URL                      http://127.0.0.1:58000
 PAPERLESS_API_KEY                  {"secret":"TEST_PAPERLESS_TOKEN"}
+PAPERLESS_RAW_SCAN_FIELD           1   (after creating a URL custom field)
 ```
 
 If a broader scope sets `*_STORAGE_OPT_ROOT` (e.g. a local folder from
@@ -82,6 +83,7 @@ Results from the last run (2026-12-01, Windows host, release builds).
 | F | Paperless fails to consume a document | Fatal (`AbortError`): `cargo test -p scanmanager-worker paperless -- --ignored` with `PAPERLESS_URL`/`PAPERLESS_API_KEY` set | ✅ |
 | G | Different scan with an existing archive name | `<name>-<8 hex>.<ext>`, original untouched | ✅ `receipt-1-df3b0b45.avif` |
 | H | Scan whose content was processed before | Only released (`ingest/<hash>.done` in S3) | ✅ |
+| J | `PAPERLESS_RAW_SCAN_FIELD` set (2026-12-02) | Document has the manager link in the field; the link returns the archive bytes; wrong field ID or a non-URL/text field: the worker refuses to start; worker killed after the upload: same link, one document | ✅ |
 | I | Deletes in a versioned bucket | `tmp/` keeps hidden versions until the lifecycle rule runs | ✅ 54 hidden versions after ~20 jobs |
 
 Paperless 3.5.1 facts this relies on (checked against the running instance):

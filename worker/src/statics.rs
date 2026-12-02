@@ -13,6 +13,7 @@ struct Statics {
     app_storage: Storage,
     archive_storage: Storage,
     paperless: Option<Paperless>,
+    manager: Option<scanmanager_core::Client>,
 }
 
 /// Paperless-ngx connection. `None` when `PAPERLESS_URL` isn't set.
@@ -23,6 +24,9 @@ pub struct Paperless {
     /// How long to wait for Paperless to finish a document
     /// (`PAPERLESS_TIMEOUT_SECS`, default 300).
     pub timeout: Duration,
+    /// ID of the Paperless custom field that gets a link to the archive copy
+    /// (`PAPERLESS_RAW_SCAN_FIELD`). `None`: no link.
+    pub raw_scan_field: Option<u32>,
 }
 
 static STATICS: OnceLock<Statics> = OnceLock::new();
@@ -50,7 +54,8 @@ fn statics() -> &'static Statics {
 
 /// Builds storage and the Paperless settings from `config`. Fails early (at
 /// startup, not in the middle of a job) when something is missing or wrong.
-pub fn init(config: &Config) -> eyre::Result<()> {
+/// `manager` is the manager client, when there is a manager.
+pub fn init(config: &Config, manager: Option<scanmanager_core::Client>) -> eyre::Result<()> {
     let storage = |prefix: &str| -> eyre::Result<Storage> {
         config.require(&format!("{prefix}_URI"))?;
         Ok(Storage::from_vars(prefix, config.vars())
@@ -67,6 +72,13 @@ pub fn init(config: &Config) -> eyre::Result<()> {
                 None => 300,
                 Some(s) => s.parse().wrap_err("PAPERLESS_TIMEOUT_SECS must be a whole number")?,
             }),
+            raw_scan_field: match config.get("PAPERLESS_RAW_SCAN_FIELD").map(str::trim) {
+                None | Some("") => None,
+                Some(s) => Some(
+                    s.parse()
+                        .wrap_err("PAPERLESS_RAW_SCAN_FIELD must be a custom field ID (a number)")?,
+                ),
+            },
         }),
     };
 
@@ -74,6 +86,7 @@ pub fn init(config: &Config) -> eyre::Result<()> {
         app_storage: storage("APP_STORAGE")?,
         archive_storage: storage("ARCHIVE_STORAGE")?,
         paperless,
+        manager,
     };
     STATICS
         .set(statics)
@@ -91,4 +104,9 @@ pub static ARCHIVE_STORAGE: LazyLock<Storage> =
 
 pub fn paperless() -> Option<&'static Paperless> {
     statics().paperless.as_ref()
+}
+
+/// The manager, or `None` when settings come from the environment.
+pub fn manager() -> Option<&'static scanmanager_core::Client> {
+    statics().manager.as_ref()
 }

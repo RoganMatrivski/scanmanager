@@ -115,9 +115,16 @@ The pipeline is now `prepare → paperless → finish`.
 - [ ] Run a client and workers on separate real machines (only tested on one PC so far).
 - [ ] Clean up `ingest/*.done` markers: they live in the temp storage, so the planned 7-day bucket rule removes them.
 
+## Phase 8: Link each Paperless document to its scan ✅
+
+- [x] Manager: `POST /links` (workers) gives a permanent random-token link `/f/<token>` to an archive copy; `GET /f/<token>` streams it from the private bucket using the workers' `ARCHIVE_STORAGE_*` settings. Admins can list and revoke links.
+- [x] Worker: with `PAPERLESS_RAW_SCAN_FIELD` set, the upload sets that custom field to the link (`post_document`'s `custom_fields`, one request). Checks the field at startup.
+- [x] Tested against the local manager, RustFS and Paperless 3.5.1 (`docs/testing.md`, case J).
+- [ ] Backfill links for documents added before this.
+- [ ] Deploy the manager (do by hand).
+
 ---
 
 ## Open questions
 
-- Should the manager also hand out temporary links to view archived files later, or should it only serve settings?
 - Is one job one page, or one whole multi-page document? (`transform_many_to_one` already exists for the multi-page case.)

@@ -26,6 +26,10 @@ pub struct FileData {
     /// release is left; `prepare` and `paperless` then skip it.
     #[serde(default)]
     pub already_done: bool,
+    /// Key of the archive copy in `ARCHIVE_STORAGE`, set by `prepare`, so
+    /// the Paperless step can link to it.
+    #[serde(default)]
+    pub archive_key: Option<String>,
 }
 
 /// Where a scan came from: client machine ID and file hash (both hex).
@@ -107,6 +111,7 @@ impl FileData {
             name,
             source: None,
             already_done: false,
+            archive_key: None,
         })
     }
 
@@ -292,5 +297,19 @@ impl FileData {
             func(&decoded)
         })
         .await?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Jobs already in Redis were saved without the newer fields.
+    #[test]
+    fn older_jobs_still_deserialize() {
+        let file: FileData =
+            serde_json::from_str(r#"{"file_key": "k.jpg", "name": "scan.jpg"}"#).unwrap();
+        assert_eq!(file.name, "scan.jpg");
+        assert!(file.source.is_none() && !file.already_done && file.archive_key.is_none());
     }
 }

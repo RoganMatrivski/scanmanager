@@ -261,6 +261,20 @@ struct FetchError {
     outage: bool,
 }
 
+/// A permanent public link (`<manager>/f/<token>`) to `key` in the workers'
+/// archive storage, served as `name`. Workers only. The manager keeps one
+/// link per key, so asking again returns the same URL.
+pub async fn create_link(client: &crate::Client, key: &str, name: &str) -> eyre::Result<String> {
+    let link = client
+        .create_link()
+        .body(crate::types::CreateLinkBody::builder().key(key).name(name))
+        .send()
+        .await
+        .map_err(|e| FetchError::from(e).report.wrap_err(format!("creating a link to {key}")))?
+        .into_inner();
+    Ok(link.url)
+}
+
 /// Turns progenitor errors into something readable (the manager answers
 /// errors with `{"error": "..."}`).
 impl From<progenitor::progenitor_client::Error<crate::types::Error>> for FetchError {
@@ -362,6 +376,14 @@ mod tests {
             .send()
             .await
             .unwrap();
+
+        // a worker gets one link per archive key
+        let me = client(&url, Auth::Signed(key.clone())).unwrap();
+        let link = create_link(&me, "rust-test/a.avif", "a.avif").await.unwrap();
+        assert!(link.starts_with(&format!("{}/f/", url.trim_end_matches('/'))), "{link}");
+        assert_eq!(create_link(&me, "rust-test/a.avif", "a.avif").await.unwrap(), link);
+        let token = link.rsplit('/').next().unwrap();
+        admin.delete_link().token(token).send().await.unwrap();
 
         let config = Config::fetch(&url, &key).await.unwrap();
         assert_eq!(config.node_id, id);

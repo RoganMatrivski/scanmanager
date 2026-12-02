@@ -42,6 +42,7 @@ pub async fn fetch(job: IngestJob) -> Result<FileData, BoxDynError> {
             name: job.name,
             source: Some(source),
             already_done: true,
+            archive_key: None,
         });
     }
 

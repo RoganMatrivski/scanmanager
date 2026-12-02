@@ -45,6 +45,7 @@ pub async fn prepare(file: FileData) -> Result<FileData, BoxDynError> {
     let ocr_name = file.name_with_ext(&images.ocr_ext);
     let mut ocr = FileData::upload(images.ocr, &ocr_name).await?;
     ocr.source = file.source.clone();
+    ocr.archive_key = Some(archive_key);
     file.delete().await?;
 
     Ok(ocr)

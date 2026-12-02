@@ -36,7 +36,13 @@ async fn main() -> Result<(), Report> {
         &state_dir,
     )
     .await?;
-    statics::init(&config)?;
+    let manager = machine::manager_client(
+        args.manager_url.as_deref(),
+        args.manager_token.clone(),
+        &state_dir,
+    )?;
+    statics::init(&config, manager)?;
+    workflows::paperless::check_raw_scan_field().await?;
     statics::init_endpoint(&machine::load_key(&state_dir)?).await?;
 
     let queue = scanmanager_core::ingest::connect(config.require("REDIS_URL")?).await?;
