@@ -2,12 +2,9 @@
 # each platform. Every run uploads them as workflow artifacts (Actions tab →
 # run → Artifacts); pushing a `v*` tag also attaches them to a GitHub release.
 #
-# Platforms are the ones onnxruntime (`ort`, used by the worker) ships
-# prebuilt libraries for. On Linux that library needs glibc 2.38+ and GCC
-# 13's libstdc++ to link, so the worker (and the tests, which include it)
-# build on Ubuntu 24.04 and need glibc 2.39+ to run (fine in Docker: the
-# image has 2.41). The client doesn't use ort and builds on Ubuntu 22.04,
-# so it runs on glibc 2.35+ (Ubuntu 22.04, Raspberry Pi OS bookworm).
+# Linux builds run on Ubuntu 22.04, so the binaries need glibc 2.35 or newer
+# (Ubuntu 22.04, Debian 12, Raspberry Pi OS bookworm), not whatever the
+# newest runner has.
 
 name: build
 
@@ -27,7 +24,7 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -40,22 +37,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: linux-x86_64-client
+          - name: linux-x86_64
             os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            bins: scanmanager-client
-          - name: linux-x86_64-worker
-            os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            bins: scanmanager-worker
-          - name: linux-arm64-client
+            bins: scanmanager-client scanmanager-worker
+          - name: linux-arm64
             os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
-            bins: scanmanager-client
-          - name: linux-arm64-worker
-            os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            bins: scanmanager-worker
+            bins: scanmanager-client scanmanager-worker
           - name: windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
