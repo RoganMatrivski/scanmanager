@@ -11,4 +11,6 @@ ndarray = "0.17.2"
 ort = "=2.0.0-rc.15"
 oxiarc-tiff = "0.4.2"
 serde = { version = "1.0.229", features = ["derive"] }
-webp = "0.3.1"
+
+[dev-dependencies]
+png = "0.18"

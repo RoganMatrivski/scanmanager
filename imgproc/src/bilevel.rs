@@ -54,11 +54,12 @@ use std::io::{Cursor, Seek, Write};
 
 impl Bilevel {
     /// Write as a single-page CCITT Group 4 TIFF.
-    pub fn write_tiff<W: Write + Seek>(&self, out: W) -> eyre::Result<()> {
+    pub fn write_tiff<W: Write + Seek>(&self, out: W, dpi: u32) -> eyre::Result<()> {
         let spec = ImageSpec::new(self.width, self.height, ColorType::Gray(1))
             .with_photometric(PhotometricInterpretation::WhiteIsZero)
             .with_compression(Compression::CcittGroup4)
             .with_layout(crate::archive::strips(self.height));
+        let spec = crate::archive::with_dpi(spec, dpi);
 
         let row_bytes = ((self.width + 7) / 8) as usize;
         let mut unpacked = Vec::with_capacity((self.width * self.height) as usize);
@@ -76,25 +77,9 @@ impl Bilevel {
         Ok(())
     }
 
-    pub fn to_tiff_bytes(&self) -> eyre::Result<Vec<u8>> {
+    pub fn to_tiff_bytes(&self, dpi: u32) -> eyre::Result<Vec<u8>> {
         let mut buf = Cursor::new(Vec::new());
-        self.write_tiff(&mut buf)?;
+        self.write_tiff(&mut buf, dpi)?;
         Ok(buf.into_inner())
-    }
-
-    pub fn to_webp_bytes(&self) -> eyre::Result<Vec<u8>> {
-        let row_bytes = ((self.width + 7) / 8) as usize;
-        let mut rgb = Vec::with_capacity((self.width * self.height * 3) as usize);
-        for y in 0..self.height {
-            for x in 0..self.width {
-                let bit =
-                    (self.data[y as usize * row_bytes + (x as usize) / 8] >> (7 - (x % 8))) & 1;
-                let val = if bit == 1 { 0 } else { 255 };
-                rgb.extend_from_slice(&[val, val, val]);
-            }
-        }
-        Ok(webp::Encoder::from_rgb(&rgb, self.width, self.height)
-            .encode(80.0)
-            .to_vec())
     }
 }

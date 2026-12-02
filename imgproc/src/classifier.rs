@@ -57,15 +57,6 @@ impl PaletteImage {
         RgbImage::from_raw(self.width, self.height, buf).expect("size matches")
     }
 
-    pub fn to_webp_bytes(&self) -> eyre::Result<Vec<u8>> {
-        let rgb = self.to_rgb();
-        Ok(
-            webp::Encoder::from_rgb(rgb.as_raw(), self.width, self.height)
-                .encode(80.0)
-                .to_vec(),
-        )
-    }
-
     /// Indices packed at `bits` per pixel, MSB-first, rows padded to a byte.
     /// This is the layout a TIFF Palette strip expects.
     pub fn pack_indices(&self) -> Vec<u8> {
