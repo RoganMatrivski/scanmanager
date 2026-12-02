@@ -29,6 +29,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # the cache key only has the OS family ("Linux"), so a build made on
+          # another Ubuntu (newer glibc headers) would be restored and fail
+          # to link (`__isoc23_sscanf` from aws-lc-sys)
+          key: ubuntu-22.04
       - run: cargo test --workspace --locked
 
   build:
@@ -61,7 +66,7 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.name }}
+          key: ${{ matrix.name }}-${{ matrix.os }}
 
       - name: Build
         shell: bash
