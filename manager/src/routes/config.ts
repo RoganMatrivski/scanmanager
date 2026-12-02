@@ -11,6 +11,7 @@ import {
 	ResolvedConfigSchema,
 	Scope,
 } from "../schemas";
+import { resolveSettings } from "../settings";
 
 const admin = [{ adminToken: [] }];
 const node: Record<string, string[]>[] = [{ nodeSignature: [] }, { nodeToken: [] }];
@@ -38,28 +39,12 @@ export class GetMyConfig extends OpenAPIRoute {
 		const me = await authenticateNode(c);
 		const entries = await getStore(c).configFor(me);
 
-		const secrets = c.env as unknown as Record<string, unknown>;
-		const config: Record<string, string> = {};
-		const missing = new Set<string>();
-		for (const e of entries) {
-			const value = e.secret === null ? e.value : secrets[e.secret];
-			if (typeof value === "string") {
-				config[e.key] = value;
-				missing.delete(e.key);
-			} else {
-				// A more specific scope pointing at an unset secret hides the
-				// broader value too, so the machine never silently gets the
-				// wrong one.
-				delete config[e.key];
-				missing.add(e.key);
-				console.warn(`setting ${e.scope}/${e.key}: secret ${e.secret} is not set`);
-			}
-		}
+		const { values, missing } = resolveSettings(entries, c.env);
 
 		return c.json({
 			node: { id: me.id, role: me.role, name: me.name },
-			config,
-			missing: [...missing],
+			config: values,
+			missing,
 		});
 	}
 }

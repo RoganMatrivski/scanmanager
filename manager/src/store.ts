@@ -27,6 +27,18 @@ export interface ConfigEntry {
 	updatedAt: number;
 }
 
+/**
+ * A public link (`GET /f/<token>`) to one archive copy. `key` is the object
+ * key relative to `ARCHIVE_STORAGE_URI`, `name` the file name it is served as.
+ */
+export interface LinkRecord {
+	token: string;
+	key: string;
+	name: string;
+	createdBy: string | null;
+	createdAt: number;
+}
+
 const now = () => Math.floor(Date.now() / 1000);
 
 type NodeRow = {
@@ -45,6 +57,22 @@ type ConfigRow = {
 	secret: string | null;
 	updated_at: number;
 };
+
+type LinkRow = {
+	token: string;
+	key: string;
+	name: string;
+	created_by: string | null;
+	created_at: number;
+};
+
+const toLink = (r: LinkRow): LinkRecord => ({
+	token: r.token,
+	key: r.key,
+	name: r.name,
+	createdBy: r.created_by,
+	createdAt: r.created_at,
+});
 
 const toNode = (r: NodeRow): NodeRecord => ({
 	id: r.id,
@@ -93,6 +121,15 @@ export class ConfigStore extends DurableObject<Cloudflare.Env> {
 				secret TEXT,
 				updated_at INTEGER NOT NULL,
 				PRIMARY KEY (scope, key)
+			)
+		`);
+		this.sql.exec(`
+			CREATE TABLE IF NOT EXISTS links (
+				token TEXT PRIMARY KEY,
+				key TEXT NOT NULL UNIQUE,
+				name TEXT NOT NULL,
+				created_by TEXT,
+				created_at INTEGER NOT NULL
 			)
 		`);
 	}
@@ -189,6 +226,18 @@ export class ConfigStore extends DurableObject<Cloudflare.Env> {
 			.map(toEntry);
 	}
 
+	/** Settings for a whole role (`global`, then the role), no machine scope. */
+	configForRole(role: Role): ConfigEntry[] {
+		return this.sql
+			.exec<ConfigRow>(
+				`SELECT * FROM config WHERE scope IN ('global', ?)
+				 ORDER BY CASE scope WHEN 'global' THEN 0 ELSE 1 END, key`,
+				role,
+			)
+			.toArray()
+			.map(toEntry);
+	}
+
 	/**
 	 * Settings that apply to a node, lowest precedence first:
 	 * `global`, then the node's role, then the node itself.
@@ -204,5 +253,51 @@ export class ConfigStore extends DurableObject<Cloudflare.Env> {
 			)
 			.toArray()
 			.map(toEntry);
+	}
+
+	// --- links ---
+
+	/**
+	 * Links `key` under `token`. A key gets one link only: when it already
+	 * has one, that link is returned and `token` is not used.
+	 */
+	putLink(
+		token: string,
+		key: string,
+		name: string,
+		createdBy: string | null,
+	): LinkRecord {
+		this.sql.exec(
+			`INSERT INTO links (token, key, name, created_by, created_at) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT (key) DO NOTHING`,
+			token,
+			key,
+			name,
+			createdBy,
+			now(),
+		);
+		return toLink(
+			this.sql.exec<LinkRow>("SELECT * FROM links WHERE key = ?", key).one(),
+		);
+	}
+
+	getLink(token: string): LinkRecord | null {
+		const rows = this.sql
+			.exec<LinkRow>("SELECT * FROM links WHERE token = ?", token)
+			.toArray();
+		return rows.length ? toLink(rows[0]) : null;
+	}
+
+	listLinks(): LinkRecord[] {
+		return this.sql
+			.exec<LinkRow>("SELECT * FROM links ORDER BY created_at DESC")
+			.toArray()
+			.map(toLink);
+	}
+
+	deleteLink(token: string): boolean {
+		return (
+			this.sql.exec("DELETE FROM links WHERE token = ?", token).rowsWritten > 0
+		);
 	}
 }

@@ -83,6 +83,44 @@
           "error"
         ]
       },
+      "Link": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{32}$",
+            "description": "Random token of a public link"
+          },
+          "url": {
+            "type": "string",
+            "description": "The public link, `<manager>/f/<token>`"
+          },
+          "key": {
+            "type": "string",
+            "description": "Object key in the archive storage"
+          },
+          "name": {
+            "type": "string",
+            "description": "File name it is served as"
+          },
+          "createdBy": {
+            "type": "string",
+            "nullable": true,
+            "description": "Machine that created it"
+          },
+          "createdAt": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "token",
+          "url",
+          "key",
+          "name",
+          "createdBy",
+          "createdAt"
+        ]
+      },
       "ConfigEntry": {
         "type": "object",
         "properties": {
@@ -203,6 +241,120 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ResolvedConfig"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/links": {
+      "post": {
+        "operationId": "create_link",
+        "tags": [
+          "node"
+        ],
+        "summary": "Get a public link to an archive copy",
+        "description": "Workers only. Returns a permanent link (`GET /f/<token>`) that serves the object `key` from the archive storage (`ARCHIVE_STORAGE_URI` in the `worker` settings). A key has one link: asking again returns the same one.",
+        "security": [
+          {
+            "nodeSignature": []
+          },
+          {
+            "nodeToken": []
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1024,
+                    "description": "Object key, relative to the archive storage"
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "description": "File name the link serves it as"
+                  }
+                },
+                "required": [
+                  "key",
+                  "name"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Link"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a worker",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "list_links",
+        "tags": [
+          "admin"
+        ],
+        "summary": "List public links, newest first",
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Links",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Link"
+                  }
                 }
               }
             }
@@ -695,6 +847,66 @@
           },
           "404": {
             "description": "No such machine",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/links/{token}": {
+      "delete": {
+        "operationId": "delete_link",
+        "tags": [
+          "admin"
+        ],
+        "summary": "Revoke a public link",
+        "description": "The file stays in storage; only the link stops working.",
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{32}$",
+              "description": "Random token of a public link"
+            },
+            "required": true,
+            "description": "Random token of a public link",
+            "name": "token",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Ok"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such link",
             "content": {
               "application/json": {
                 "schema": {

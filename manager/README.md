@@ -114,6 +114,24 @@ Storage setup (Backblaze B2 and other S3-compatible services) is in
 Clients should get a Redis login that can only add jobs; see
 [`docs/redis.md`](../docs/redis.md).
 
+## Public links
+
+Workers ask for a permanent link to each archive copy and put it in a
+Paperless custom field (`PAPERLESS_RAW_SCAN_FIELD`, see
+[`docs/setup.md`](../docs/setup.md#raw-scan-links)):
+
+| Endpoint | Who | What |
+|---|---|---|
+| `POST /links` `{"key","name"}` | workers | Link to `key` in the archive storage, served as `name`. One link per key: asking again returns the same one |
+| `GET /f/<token>` | anyone with the link | The file, streamed from storage (`Range` works) |
+| `GET /links` | admin | All links, newest first |
+| `DELETE /links/<token>` | admin | Revoke a link (the file stays) |
+
+The manager reads the file with the `worker` settings `ARCHIVE_STORAGE_URI`
+(`s3://` only) and `ARCHIVE_STORAGE_OPT_ACCESS_KEY_ID` /
+`_SECRET_ACCESS_KEY`, so storage is configured once, for the workers.
+`GET /f/<token>` isn't in the OpenAPI spec: it returns files, for browsers.
+
 ## On the machines
 
 Workers and clients need only the manager URL. The client works the same way
@@ -165,7 +183,8 @@ progenitor can't read 3.1.
 |--------------------|---------|
 | `src/index.ts`     | Hono app, routes, OpenAPI setup |
 | `src/auth.ts`      | Admin token, signed requests, machine tokens |
-| `src/store.ts`     | `ConfigStore` Durable Object (SQLite): machines and settings |
+| `src/store.ts`     | `ConfigStore` Durable Object (SQLite): machines, settings and links |
+| `src/settings.ts`  | Merging settings and reading the secrets they point at |
 | `src/schemas.ts`   | Zod schemas shared by the routes |
 | `src/routes/`      | Endpoint classes (chanfana) |
 | `scripts/smoke.mjs`| End-to-end check |

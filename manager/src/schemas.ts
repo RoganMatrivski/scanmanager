@@ -93,6 +93,29 @@ export const ResolvedConfigSchema = z
 	})
 	.openapi("ResolvedConfig");
 
+export const LinkToken = z
+	.string()
+	.regex(/^[A-Za-z0-9_-]{32}$/)
+	.openapi({ description: "Random token of a public link" });
+
+export const LinkSchema = z
+	.object({
+		token: LinkToken,
+		url: z
+			.string()
+			.openapi({ description: "The public link, `<manager>/f/<token>`" }),
+		key: z
+			.string()
+			.openapi({ description: "Object key in the archive storage" }),
+		name: z.string().openapi({ description: "File name it is served as" }),
+		createdBy: z
+			.string()
+			.nullable()
+			.openapi({ description: "Machine that created it" }),
+		createdAt: z.number().int(),
+	})
+	.openapi("Link");
+
 export const ErrorSchema = z
 	.object({ error: z.string() })
 	.openapi("Error");

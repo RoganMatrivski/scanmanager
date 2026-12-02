@@ -8,6 +8,7 @@ import {
 	ListScopeConfig,
 	PutConfig,
 } from "./routes/config";
+import { CreateLink, DeleteLink, ListLinks, serveLink } from "./routes/links";
 import {
 	DeleteNode,
 	IssueNodeToken,
@@ -65,6 +66,10 @@ openapi.registry.registerComponent("securitySchemes", "nodeSignature", {
 
 // Machines
 openapi.get("/config", GetMyConfig);
+openapi.post("/links", CreateLink);
+
+// Public: the token is the credential. Not in the spec, it serves files.
+app.get("/f/:token", serveLink);
 
 // Admin
 openapi.get("/config/:scope", ListScopeConfig);
@@ -76,5 +81,8 @@ openapi.put("/nodes/:id", PutNode);
 openapi.delete("/nodes/:id", DeleteNode);
 openapi.post("/nodes/:id/token", IssueNodeToken);
 openapi.delete("/nodes/:id/token", RevokeNodeToken);
+
+openapi.get("/links", ListLinks);
+openapi.delete("/links/:token", DeleteLink);
 
 export default app;

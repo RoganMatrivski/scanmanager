@@ -57,17 +57,19 @@ export async function requireAdmin(c: AppContext): Promise<void> {
 	}
 }
 
+/** `bytes` random bytes, base64url without padding. */
+export const randomToken = (bytes: number) =>
+	btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(bytes))))
+		.replaceAll("+", "-")
+		.replaceAll("/", "_")
+		.replace(/=+$/, "");
+
 /**
  * Generates a per-machine token. Format: `<node id>.<random>`, so the node can
  * be looked up without scanning. Only the SHA-256 of the token is stored.
  */
 export async function generateNodeToken(id: string) {
-	const bytes = crypto.getRandomValues(new Uint8Array(32));
-	const secret = btoa(String.fromCharCode(...bytes))
-		.replaceAll("+", "-")
-		.replaceAll("/", "_")
-		.replace(/=+$/, "");
-	const token = `${id}.${secret}`;
+	const token = `${id}.${randomToken(32)}`;
 	return { token, hash: await sha256Hex(token) };
 }
 
