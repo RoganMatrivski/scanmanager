@@ -75,8 +75,6 @@ pub fn initialize() -> Result<Args, Report> {
     // Try to build from RUST_LOG, or fall back to a base "warn"
     let env_filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("warn"))
-        // onnxruntime warns about unused model initializers on every load
-        .add_directive("ort=error".parse().unwrap())
         .add_directive(format!("{}={}", pkg_name!(), crate_level).parse().unwrap());
 
     let fmt_layer = fmt::layer()
