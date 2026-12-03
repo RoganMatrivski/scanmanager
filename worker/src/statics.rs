@@ -33,8 +33,11 @@ static STATICS: OnceLock<Statics> = OnceLock::new();
 static ENDPOINT: OnceLock<iroh::Endpoint> = OnceLock::new();
 
 /// The worker's iroh endpoint (its machine key), for talking to clients.
-pub async fn init_endpoint(key: &scanmanager_core::identity::NodeKey) -> eyre::Result<()> {
-    let endpoint = scanmanager_core::net::endpoint(key, vec![]).await?;
+pub async fn init_endpoint(
+    key: &scanmanager_core::identity::NodeKey,
+    port: Option<u16>,
+) -> eyre::Result<()> {
+    let endpoint = scanmanager_core::net::endpoint(key, vec![], port).await?;
     ENDPOINT
         .set(endpoint)
         .map_err(|_| eyre::eyre!("statics::init_endpoint called twice"))

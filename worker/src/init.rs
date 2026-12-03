@@ -24,6 +24,11 @@ pub struct Args {
     #[arg(long, global = true, env = "SCANMANAGER_STATE_DIR")]
     pub state_dir: Option<std::path::PathBuf>,
 
+    /// Fixed UDP port for iroh (otherwise random). Open it on a machine with
+    /// a public IP so peers connect directly instead of through a relay.
+    #[arg(long, global = true, env = "IROH_PORT")]
+    pub iroh_port: Option<u16>,
+
     #[command(subcommand)]
     pub command: Command,
 }

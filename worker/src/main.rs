@@ -43,7 +43,7 @@ async fn main() -> Result<(), Report> {
     )?;
     statics::init(&config, manager)?;
     workflows::paperless::check_raw_scan_field().await?;
-    statics::init_endpoint(&machine::load_key(&state_dir)?).await?;
+    statics::init_endpoint(&machine::load_key(&state_dir)?, args.iroh_port).await?;
 
     let queue = scanmanager_core::ingest::connect(config.require("REDIS_URL")?).await?;
 

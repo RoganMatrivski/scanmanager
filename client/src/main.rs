@@ -42,6 +42,11 @@ struct Args {
     #[arg(long, global = true, env = "SCANMANAGER_STATE_DIR")]
     state_dir: Option<PathBuf>,
 
+    /// Fixed UDP port for iroh (otherwise random). Open it on a machine with
+    /// a public IP so peers connect directly instead of through a relay.
+    #[arg(long, global = true, env = "IROH_PORT")]
+    iroh_port: Option<u16>,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -182,7 +187,7 @@ async fn main() -> Result<(), Report> {
     });
 
     // serve files (iroh-blobs) and release messages
-    let endpoint = scanmanager_core::net::endpoint(&key, vec![]).await?;
+    let endpoint = scanmanager_core::net::endpoint(&key, vec![], args.iroh_port).await?;
     let router = Router::builder(endpoint)
         .accept(iroh_blobs::ALPN, BlobsProtocol::new(&store.inner, None))
         .accept(RELEASE_ALPN, release::ReleaseProtocol(app.clone()))

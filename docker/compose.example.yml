@@ -7,7 +7,9 @@
 #   docker compose -f docker/compose.example.yml up -d
 #
 # No ports need opening: client and worker find each other through iroh's
-# public relays (outbound UDP/HTTPS only).
+# public relays (outbound UDP/HTTPS only). Relayed traffic is rate-limited, so
+# when hole punching fails, give the worker a fixed IROH_PORT and open it (see
+# docs/setup.md, "Direct connections").
 #
 # `up` pulls the released images (pin a version instead of `latest`, e.g.
 # `:1.2.3`). In a checkout of the repo, `docker compose build` builds them
@@ -52,6 +54,10 @@ services:
     restart: unless-stopped
     environment:
       <<: *manager
+      # Fixed UDP port for direct connections; publish and open it, see above.
+      # IROH_PORT: "60441"
+    # ports:
+    #   - "60441:60441/udp"
     volumes:
       - worker-data:/data
 

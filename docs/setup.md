@@ -162,6 +162,7 @@ What a machine can set locally (everything else comes from the manager):
 | `WATCH_DIR` / `DONE_DIR` / `FAILED_DIR` | client | `/scans`, `/scans/done`, `/scans/failed` | Rarely; mount the scanner folder at `/scans` instead |
 | `MAX_ROUNDS` | client | 0 (retry forever) | To give up on a file after N dead jobs |
 | `WORKER_CONCURRENCY` | worker | 1 | Leave it at 1 |
+| `IROH_PORT` | both | random | Worker with a public IP: a fixed UDP port to open, see below |
 | `MANAGER_TOKEN` | both | — | Only for a machine using a token instead of its key |
 | `SCANMANAGER_STATE_DIR` | both | `/data` in Docker | Rarely |
 
@@ -179,6 +180,28 @@ Watch out for:
 - **Removing a machine** (`DELETE /nodes/<id>`) stops it at its next start,
   but it keeps the passwords it already fetched. If a machine is lost,
   change those passwords too.
+
+### Direct connections
+
+Client and worker try to connect directly (hole punching) and fall back to
+iroh's public relays, which are rate-limited: large scans then transfer
+slowly. Hole punching often fails behind Docker's own NAT plus a home router.
+
+If the worker has a public IP (e.g. a cloud VM), give it a fixed port and open
+it. The client then always reaches it directly, whatever its own network:
+
+```yaml
+  worker:
+    environment:
+      IROH_PORT: "60441"
+    ports:
+      - "60441:60441/udp"
+```
+
+Allow inbound UDP on that port in the cloud firewall (on Oracle Cloud: the
+VCN security list, plus the image's own iptables rules:
+`sudo iptables -I INPUT -p udp --dport 60441 -j ACCEPT`). `network_mode: host`
+instead of `ports:` works too. The client needs no open ports.
 
 ## Local development
 
