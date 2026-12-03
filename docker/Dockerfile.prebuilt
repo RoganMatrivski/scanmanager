@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1
+#
+# Same images as docker/Dockerfile, but from the release builds CI makes
+# (`scanmanager-<version>-linux-<arch>.tar.gz`, from a run's Artifacts or a
+# GitHub release) instead of compiling. Put the tarballs in dist/ at the
+# repo root (one version only), then from the repo root:
+#
+#   docker build -f docker/Dockerfile.prebuilt --target worker -t scanmanager-worker .
+#   docker build -f docker/Dockerfile.prebuilt --target client -t scanmanager-client .
+#
+# The tarball matching the image's architecture is used (x86_64 or arm64),
+# so with both in dist/ you can also build for both:
+#
+#   docker buildx build --platform linux/amd64,linux/arm64 -f docker/Dockerfile.prebuilt --target worker .
+
+FROM debian:trixie-slim AS unpack
+ARG TARGETARCH
+COPY dist/scanmanager-*-linux-*.tar.gz /tmp/
+RUN set -e; \
+    case "$TARGETARCH" in \
+        amd64) arch=x86_64 ;; \
+        arm64) arch=arm64 ;; \
+        *) echo "no CI build for $TARGETARCH" >&2; exit 1 ;; \
+    esac; \
+    set -- /tmp/scanmanager-*-linux-$arch.tar.gz; \
+    if [ "$#" != 1 ] || [ ! -f "$1" ]; then \
+        echo "need exactly one dist/scanmanager-*-linux-$arch.tar.gz, found: $*" >&2; exit 1; \
+    fi; \
+    mkdir /out; \
+    tar xzf "$1" --strip-components=1 -C /out
+
+FROM debian:trixie-slim AS runtime
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /data
+# Machine key, last settings from the manager (and the client's blob store)
+ENV SCANMANAGER_STATE_DIR=/data
+VOLUME /data
+# Starts as root only to hand /data to PUID:PGID (default 10001:10001), then
+# runs the program as that user; see entrypoint.sh.
+COPY --chmod=755 docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+
+FROM runtime AS client
+COPY --from=unpack /out/scanmanager-client /usr/local/bin/
+# The scanner's folder; done/ and failed/ are created inside it
+ENV WATCH_DIR=/scans
+ENTRYPOINT ["entrypoint.sh", "scanmanager-client", "-v"]
+CMD ["run"]
+
+FROM runtime AS worker
+COPY --from=unpack /out/scanmanager-worker /usr/local/bin/
+ENTRYPOINT ["entrypoint.sh", "scanmanager-worker", "-v"]
+CMD ["work"]

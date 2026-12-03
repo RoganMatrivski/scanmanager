@@ -2,19 +2,23 @@
 # (the client next to the scanner, workers wherever there is CPU); split this
 # file accordingly. Each container only needs the manager URL.
 #
-#   docker compose -f docker/compose.example.yml build
 #   docker compose -f docker/compose.example.yml run --rm client id   # register as "client"
 #   docker compose -f docker/compose.example.yml run --rm worker id   # register as "worker"
 #   docker compose -f docker/compose.example.yml up -d
 #
 # No ports need opening: client and worker find each other through iroh's
 # public relays (outbound UDP/HTTPS only).
+#
+# `up` pulls the released images (pin a version instead of `latest`, e.g.
+# `:1.2.3`). In a checkout of the repo, `docker compose build` builds them
+# from source instead.
 
 x-manager: &manager
   MANAGER_URL: https://scanmanager-manager.example.workers.dev
 
 services:
   client:
+    image: ghcr.io/roganmatrivski/scanmanager-client:latest
     build:
       context: ..
       dockerfile: docker/Dockerfile
@@ -40,6 +44,7 @@ services:
   # the worker's identity, and a second worker on the same /data refuses to
   # start.
   worker:
+    image: ghcr.io/roganmatrivski/scanmanager-worker:latest
     build:
       context: ..
       dockerfile: docker/Dockerfile

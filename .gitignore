@@ -12,3 +12,6 @@
 
 # Editors
 .vscode/
+
+# Release builds for docker/Dockerfile.prebuilt
+/dist

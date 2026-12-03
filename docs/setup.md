@@ -135,7 +135,9 @@ folder in the URI.
 
 Run them with Docker: copy [`docker/compose.example.yml`](../docker/compose.example.yml)
 to each machine, keep the services that machine runs, and set `MANAGER_URL`.
-Then register each one:
+It uses the released images, `ghcr.io/roganmatrivski/scanmanager-client` and
+`-worker` (amd64 and arm64, tagged `latest` and per version, e.g. `1.2.3`);
+pin a version for production. Then register each one:
 
 ```sh
 docker compose run --rm client id     # prints a 64-character ID

@@ -1,6 +1,7 @@
 # Tests, then release builds of scanmanager-client and scanmanager-worker for
 # each platform. Every run uploads them as workflow artifacts (Actions tab →
-# run → Artifacts); pushing a `v*` tag also attaches them to a GitHub release.
+# run → Artifacts); pushing a `v*` tag also attaches them to a GitHub release
+# and publishes Docker images of them to ghcr.io.
 #
 # Linux builds run on Ubuntu 22.04, so the binaries need glibc 2.35 or newer
 # (Ubuntu 22.04, Debian 12, Raspberry Pi OS bookworm), not whatever the
@@ -132,3 +133,53 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+
+  # Docker images of the Linux builds above (docker/Dockerfile.prebuilt), for
+  # amd64 and arm64: ghcr.io/<owner>/scanmanager-{client,worker}, tagged
+  # 1.2.3, 1.2 and latest for tag v1.2.3.
+  images:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [client, worker]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: scanmanager-linux-*
+          path: dist
+          merge-multiple: true
+      # the arm64 image's RUN steps (apt-get) run under emulation
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image name
+        id: name
+        # image names must be lowercase; the owner may not be
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/scanmanager-${{ matrix.target }}" >> "$GITHUB_OUTPUT"
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ${{ steps.name.outputs.image }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.prebuilt
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
