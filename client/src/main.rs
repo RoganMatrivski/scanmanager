@@ -184,6 +184,7 @@ async fn main() -> Result<(), Report> {
             max_rounds: (run.max_rounds > 0).then_some(run.max_rounds),
             ..jobs::Policy::default()
         },
+        unreadable: Mutex::default(),
     });
 
     // serve files (iroh-blobs) and release messages
@@ -222,6 +223,9 @@ async fn main() -> Result<(), Report> {
             _ = tick.tick() => {
                 if let Err(e) = app.check_due().await {
                     tracing::error!("Checking jobs failed: {e:#}");
+                }
+                if let Err(e) = app.give_up_unreadable().await {
+                    tracing::error!("Moving unreadable files failed: {e:#}");
                 }
             }
             _ = tokio::signal::ctrl_c() => break,

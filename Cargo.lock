@@ -5697,6 +5697,7 @@ dependencies = [
  "dotenvy",
  "eyre",
  "futures",
+ "image",
  "iroh",
  "iroh-blobs",
  "notify",

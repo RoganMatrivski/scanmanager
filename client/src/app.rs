@@ -1,9 +1,10 @@
 //! What the client does with files: queue them, follow their jobs, and let
 //! them go when a worker releases them (or when giving up on them).
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eyre::WrapErr;
 use iroh_blobs::Hash;
@@ -24,6 +25,51 @@ pub struct App {
     pub jobs: Mutex<Jobs>,
     pub queue: Mutex<Queue>,
     pub policy: Policy,
+    pub unreadable: Mutex<Unreadable>,
+}
+
+/// How long a file may sit unchanged with an unreadable header before it's
+/// moved to the failed folder.
+const UNREADABLE_GIVE_UP: Duration = Duration::from_secs(10 * 60);
+
+/// Settled files whose image header didn't read, with their size + mtime and
+/// since when they've looked like that. In memory only: a restart starts over.
+#[derive(Default)]
+pub struct Unreadable(HashMap<PathBuf, ((u64, SystemTime), Instant)>);
+
+impl Unreadable {
+    /// The header check on `path` just failed.
+    fn note(&mut self, path: &Path, now: Instant) {
+        let Some(fp) = crate::watch::fingerprint(path) else {
+            self.0.remove(path);
+            return;
+        };
+        match self.0.get(path) {
+            Some((old, _)) if *old == fp => {}
+            _ => {
+                self.0.insert(path.to_path_buf(), (fp, now));
+            }
+        }
+    }
+
+    /// Files unchanged and unreadable for at least `after`; they stop being
+    /// tracked. Gone or changed files are dropped too (a change goes back
+    /// through the watcher and gets checked again).
+    fn expired(&mut self, now: Instant, after: Duration) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        self.0.retain(|path, (fp, since)| {
+            if crate::watch::fingerprint(path) != Some(*fp) {
+                false
+            } else if now.duration_since(*since) >= after {
+                out.push(path.clone());
+                false
+            } else {
+                true
+            }
+        });
+        out.sort();
+        out
+    }
 }
 
 impl fmt::Debug for App {
@@ -49,6 +95,14 @@ impl App {
             // already waiting (e.g. seen again after a restart)
             return Ok(());
         }
+        let owned = path.to_path_buf();
+        if let Err(e) = tokio::task::spawn_blocking(move || readable_header(&owned)).await? {
+            // the next write to it brings it back here; if none comes, give_up_unreadable moves it
+            tracing::warn!(%name, "Not a readable image yet (still being written?), leaving it: {e:#}");
+            self.unreadable.lock().await.note(path, Instant::now());
+            return Ok(());
+        }
+        self.unreadable.lock().await.0.remove(path);
         let size = std::fs::metadata(path)?.len();
         let hash = self.store.add(path, name).await?;
 
@@ -149,6 +203,25 @@ impl App {
         jobs.save()
     }
 
+    /// Moves files that stayed unreadable and unchanged too long to the failed folder.
+    pub async fn give_up_unreadable(&self) -> eyre::Result<()> {
+        let expired = self.unreadable.lock().await.expired(Instant::now(), UNREADABLE_GIVE_UP);
+        for path in expired {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let to = move_file(&path, &self.failed_dir, name)
+                .wrap_err_with(|| format!("moving {} to {}", path.display(), self.failed_dir.display()))?;
+            tracing::error!(
+                %name,
+                to = %to.display(),
+                "Still not a readable image after {} minutes, moved it to the failed folder",
+                UNREADABLE_GIVE_UP.as_secs() / 60
+            );
+        }
+        Ok(())
+    }
+
     /// A worker has safely stored the file with this hash.
     pub async fn release(&self, hash: Hash) -> eyre::Result<()> {
         let mut jobs = self.jobs.lock().await;
@@ -195,6 +268,13 @@ impl App {
         tracing::info!(waiting = jobs.entries.len(), "Picked up where it left off");
         Ok(())
     }
+}
+
+/// Checks the content (not the extension) starts like an image the worker can
+/// read. Catches zero-filled or half-written starts, not files cut off at the end.
+fn readable_header(path: &Path) -> eyre::Result<()> {
+    image::ImageReader::open(path)?.with_guessed_format()?.into_dimensions()?;
+    Ok(())
 }
 
 /// See [`App::let_go`].
@@ -244,6 +324,45 @@ fn move_file(from: &Path, dir: &Path, name: &str) -> eyre::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readable_header_rejects_unfinished_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let sparse = dir.path().join("scan.tif");
+        std::fs::write(&sparse, vec![0u8; 4096]).unwrap();
+        assert!(readable_header(&sparse).is_err());
+        let text = dir.path().join("scan.jpg");
+        std::fs::write(&text, b"not an image").unwrap();
+        assert!(readable_header(&text).is_err());
+
+        let png = dir.path().join("ok.png");
+        image::RgbImage::new(2, 2).save(&png).unwrap();
+        assert!(readable_header(&png).is_ok());
+    }
+
+    #[test]
+    fn unreadable_expires_only_when_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let (stuck, growing, gone) =
+            (dir.path().join("a.tif"), dir.path().join("b.tif"), dir.path().join("c.tif"));
+        for p in [&stuck, &growing, &gone] {
+            std::fs::write(p, [0u8; 8]).unwrap();
+        }
+        let t0 = Instant::now();
+        let after = Duration::from_secs(600);
+        let mut u = Unreadable::default();
+        for p in [&stuck, &growing, &gone] {
+            u.note(p, t0);
+        }
+        // noting the same unchanged file again keeps its original time
+        u.note(&stuck, t0 + Duration::from_secs(300));
+        assert!(u.expired(t0 + Duration::from_secs(599), after).is_empty());
+
+        std::fs::write(&growing, [0u8; 16]).unwrap();
+        std::fs::remove_file(&gone).unwrap();
+        assert_eq!(u.expired(t0 + after, after), vec![stuck.clone()]);
+        assert!(u.0.is_empty(), "changed and deleted files are dropped");
+    }
 
     #[test]
     fn move_file_never_overwrites() {

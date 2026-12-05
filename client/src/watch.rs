@@ -3,7 +3,8 @@
 //! `notify` reports that something changed; a file is only handed on once its
 //! size and modification time have stayed the same for the settle time,
 //! because scanners write files gradually. Only files directly in the folder
-//! count (not `done/`, `failed/` or other subfolders).
+//! count (not `done/`, `failed/` or other subfolders). A settled file is then
+//! only queued if its image header reads (`App::on_ready`).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -80,7 +81,7 @@ fn check(dir: &Path, path: &Path, warned: &mut std::collections::HashSet<PathBuf
 }
 
 /// Size and mtime, or `None` if it's not a readable regular file (yet).
-fn fingerprint(path: &Path) -> Option<(u64, SystemTime)> {
+pub(crate) fn fingerprint(path: &Path) -> Option<(u64, SystemTime)> {
     let meta = std::fs::metadata(path).ok()?;
     if !meta.is_file() {
         return None;
